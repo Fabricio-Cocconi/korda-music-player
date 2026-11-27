@@ -1,6 +1,6 @@
 {
   "name": "korda-music-player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Reproductor de música para Windows y Android con interfaz MP3 clásica, pletina cassette y ecualizador de 5 bandas",
   "license": "MIT",
   "author": "Fabricio Cocconi",

@@ -49,12 +49,22 @@ function runsText(node: unknown): string {
   return pickStr(walkAt(node, 'simpleText')) ?? '';
 }
 
+function upscaleThumbUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  if (/googleusercontent\.com/.test(raw) && /=w\d+-h\d+/.test(raw)) {
+    return raw.replace(/=w\d+-h\d+[^&\s]*/, '=w544-h544-l90-rj');
+  }
+  return raw;
+}
+
 function bestThumb(node: unknown): string | undefined {
-  const list = asArr(walkAt(node, 'thumbnails')) as JsonRec[];
-  const direct = asArr(walkAt(node, 'thumbnailRenderer', 'musicThumbnailRenderer', 'thumbnail', 'thumbnails')) as JsonRec[];
-  const all = list.length > 0 ? list : direct;
+  const direct = asArr(walkAt(node, 'thumbnails')) as JsonRec[];
+  const music = asArr(walkAt(node, 'musicThumbnailRenderer', 'thumbnail', 'thumbnails')) as JsonRec[];
+  const nested = asArr(walkAt(node, 'thumbnailRenderer', 'musicThumbnailRenderer', 'thumbnail', 'thumbnails')) as JsonRec[];
+  const cropped = asArr(walkAt(node, 'croppedSquareThumbnailRenderer', 'thumbnail', 'thumbnails')) as JsonRec[];
+  const all = direct.length > 0 ? direct : music.length > 0 ? music : nested.length > 0 ? nested : cropped;
   if (all.length === 0) return undefined;
-  return pickStr(all[all.length - 1]?.url) ?? pickStr(all[0]?.url);
+  return upscaleThumbUrl(pickStr(all[all.length - 1]?.url) ?? pickStr(all[0]?.url));
 }
 
 function collectByKey(node: unknown, targetKey: string, acc: JsonRec[] = []): JsonRec[] {
@@ -162,7 +172,7 @@ function parseListItem(item: JsonRec): {
         albumId: album?.id,
         albumTitle: album?.title,
         durationMs: fixedDur ?? durationMs,
-        artworkUrl: thumb,
+        artworkUrl: thumb ?? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         kind: 'SONG',
       },
     };
@@ -219,7 +229,7 @@ function parseListItem(item: JsonRec): {
 function parseTwoRowCard(card: JsonRec): { album?: KordaAlbum; artist?: KordaArtist; track?: KordaTrack } {
   const title = runsText(card.title);
   const sub = runsText(card.subtitle);
-  const thumb = bestThumb(card.thumbnailRenderer);
+  const thumb = bestThumb(card.thumbnailRenderer ?? card.thumbnail);
   const videoId = pickStr(walkAt(card, 'navigationEndpoint', 'watchEndpoint', 'videoId'));
   if (videoId && title) {
     return {
@@ -411,7 +421,7 @@ export class MusicCatalogClient {
         artists,
         artistDisplay,
         durationMs: parseDurationToMs(durText) ?? durationMs,
-        artworkUrl: bestThumb(item.thumbnail),
+        artworkUrl: bestThumb(item.thumbnail) ?? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
         kind: 'SONG',
       });
     }

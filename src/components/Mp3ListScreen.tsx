@@ -74,6 +74,10 @@ export const Mp3ListScreen: React.FC<Mp3ListScreenProps> = ({
                 <img
                   src={row.artworkUrl}
                   alt=""
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
                   style={{
                     width: 34,
                     height: 34,

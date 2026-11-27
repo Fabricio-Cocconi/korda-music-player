@@ -12,6 +12,7 @@ import {
 import { playStartupChord } from './audio/uiSynth';
 import { CassetteVuScreen } from './components/CassetteVuScreen';
 import { CoverCarouselScreen } from './components/CoverCarouselScreen';
+import { DynamicLyricsScreen } from './components/DynamicLyricsScreen';
 import { KordaBootSplash } from './components/KordaBootSplash';
 import type { WheelAction } from './components/KordaWheel';
 import { MiniBarView } from './components/MiniBarView';
@@ -665,6 +666,10 @@ const Mp3Content: React.FC = () => {
             }
             return;
           }
+          if (top.id === 'LYRICS') {
+            togglePlayPause();
+            return;
+          }
           const sel = rows[Math.max(0, Math.min(rows.length - 1, top.cursor))];
           sel?.onSelect();
           return;
@@ -702,6 +707,11 @@ const Mp3Content: React.FC = () => {
           } else if (npMode === 'ACTIONS') {
             setNpActionIdx((i) => Math.max(0, Math.min(5, i + Math.sign(act.detents))));
           }
+          return;
+        }
+
+        if (top.id === 'LYRICS') {
+          stepVolume(act.detents);
           return;
         }
 
@@ -855,29 +865,7 @@ const Mp3Content: React.FC = () => {
           }}
         />
       ) : top.id === 'LYRICS' ? (
-        <div className="studio-scroll" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {lyricsLoading && <div style={{ color: skin.screenMuted, fontSize: 13 }}>Buscando letra sincronizada...</div>}
-          {!lyricsLoading && (!lyrics || lyrics.status === 'NOT_FOUND') && (
-            <div style={{ color: skin.screenMuted, fontSize: 13 }}>Sin letra disponible para esta canción.</div>
-          )}
-          {lyrics?.status === 'SYNCED' &&
-            lyrics.lines.map((l, idx) => (
-              <div
-                key={`${l.startMs}-${idx}`}
-                onClick={() => seekTo(l.startMs)}
-                style={{
-                  fontSize: idx === activeLyricIdx ? 16.5 : 13.5,
-                  fontWeight: idx === activeLyricIdx ? 800 : 500,
-                  color: idx === activeLyricIdx ? skin.accent : skin.screenMuted,
-                  cursor: 'pointer',
-                }}
-              >
-                {l.text}
-              </div>
-            ))}
-          {lyrics?.status === 'PLAIN' &&
-            lyrics.lines.map((l, i) => <div key={i} style={{ fontSize: 13.5, color: skin.screenInk }}>{l}</div>)}
-        </div>
+        <DynamicLyricsScreen />
       ) : (
         <Mp3ListScreen
           rows={rows}

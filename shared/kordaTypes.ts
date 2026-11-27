@@ -176,3 +176,12 @@ export const DEFAULT_KORDA_SETTINGS: KordaSettings = {
     spatial: 'OFF',
   },
 };
+
+export function resolveTrackArtwork(track?: KordaTrack | null): string | undefined {
+  if (!track) return undefined;
+  if (track.artworkUrl && track.artworkUrl.trim().length > 0) return track.artworkUrl;
+  if (track.source === 'online' && /^[a-zA-Z0-9_-]{11}$/.test(track.providerKey)) {
+    return `https://i.ytimg.com/vi/${track.providerKey}/hqdefault.jpg`;
+  }
+  return undefined;
+}

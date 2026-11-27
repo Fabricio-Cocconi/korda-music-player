@@ -13,6 +13,8 @@ import { checkForUpdates, isNewerVersion } from '../electron/updater';
 import { computeEqHeadroomGain } from '../src/audio/studioEngine';
 import { playStartupChord, resetUiSynthForTest } from '../src/audio/uiSynth';
 import { KORDA_SKINS } from '../src/theme/skins';
+import { radToClockDeg } from '../src/components/KordaWheel';
+import { resolveTrackArtwork } from '../shared/kordaTypes';
 
 describe('KORDA Core, DSP & Persistence', () => {
   it('detects newer GitHub Release semver tags cleanly', () => {
@@ -170,5 +172,32 @@ describe('KORDA Core, DSP & Persistence', () => {
     });
     await catalogClient.search('test');
     expect(capturedOrigin).toBe('https://music.youtube.com');
+
+    if (!process.env.CI) {
+      const liveCatalog = new MusicCatalogClient();
+      const liveSearch = await liveCatalog.search('Trueno');
+      expect(liveSearch.tracks.length).toBeGreaterThan(0);
+      expect(liveSearch.tracks[0].artworkUrl).toMatch(/^https:\/\//);
+    }
+  });
+
+  it('maps wheel pointer angles 1:1 to CSS clock degrees and provides online artwork fallbacks', () => {
+    expect(radToClockDeg(-Math.PI / 2)).toBeCloseTo(0, 5); // Top = 12 o'clock
+    expect(radToClockDeg(0)).toBeCloseTo(90, 5); // Right = 3 o'clock
+    expect(radToClockDeg(Math.PI / 2)).toBeCloseTo(180, 5); // Bottom = 6 o'clock
+    expect(radToClockDeg(Math.PI)).toBeCloseTo(270, 5); // Left = 9 o'clock
+
+    expect(
+      resolveTrackArtwork({
+        id: 'online|dQw4w9WgXcQ',
+        source: 'online',
+        providerKey: 'dQw4w9WgXcQ',
+        environment: 'ONLINE',
+        title: 'Test',
+        artists: [],
+        artistDisplay: 'Artist',
+        kind: 'SONG',
+      }),
+    ).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
   });
 });

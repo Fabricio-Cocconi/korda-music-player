@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Heart, Maximize2, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
+import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
 import { useKorda } from '../state/kordaContext';
 
@@ -17,6 +18,12 @@ export const MiniBarView: React.FC = () => {
   } = useKorda();
 
   const [bars, setBars] = useState<number[]>(Array.from({ length: 14 }, () => 0.1));
+  const [artFailed, setArtFailed] = useState(false);
+  const artUrl = resolveTrackArtwork(currentTrack);
+
+  useEffect(() => {
+    setArtFailed(false);
+  }, [artUrl]);
 
   useEffect(() => {
     if (!playing) {
@@ -108,7 +115,17 @@ export const MiniBarView: React.FC = () => {
             fontSize: 22,
           }}
         >
-          {currentTrack?.artworkUrl ? <img src={currentTrack.artworkUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : 'K'}
+          {artUrl && !artFailed ? (
+            <img
+              src={artUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setArtFailed(true)}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          ) : (
+            'K'
+          )}
         </div>
 
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>

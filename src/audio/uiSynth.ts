@@ -113,3 +113,61 @@ export function resetUiSynthForTest(): void {
   lastTickAt = 0;
   sharedCtx = null;
 }
+
+export function playCassetteInsertSound(enabled: boolean): void {
+  if (!enabled) return;
+  triggerAndroidHaptic();
+  const ctx = ensureCtx();
+  if (!ctx) return;
+  try {
+    const t = ctx.currentTime;
+
+    // 1. Tape carriage slide
+    const slideOsc = ctx.createOscillator();
+    const slideFilter = ctx.createBiquadFilter();
+    const slideGain = ctx.createGain();
+    slideOsc.type = 'sawtooth';
+    slideOsc.frequency.setValueAtTime(210, t);
+    slideOsc.frequency.exponentialRampToValueAtTime(92, t + 0.14);
+    slideFilter.type = 'lowpass';
+    slideFilter.frequency.setValueAtTime(680, t);
+    slideGain.gain.setValueAtTime(0.001, t);
+    slideGain.gain.linearRampToValueAtTime(0.075, t + 0.03);
+    slideGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    slideOsc.connect(slideFilter);
+    slideFilter.connect(slideGain);
+    slideGain.connect(ctx.destination);
+    slideOsc.start(t);
+    slideOsc.stop(t + 0.16);
+
+    // 2. Cradle mechanical thump
+    const thumpOsc = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thumpOsc.type = 'triangle';
+    thumpOsc.frequency.setValueAtTime(145, t + 0.19);
+    thumpOsc.frequency.exponentialRampToValueAtTime(52, t + 0.29);
+    thumpGain.gain.setValueAtTime(0.001, t + 0.19);
+    thumpGain.gain.linearRampToValueAtTime(0.14, t + 0.205);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.31);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thumpOsc.start(t + 0.19);
+    thumpOsc.stop(t + 0.32);
+
+    // 3. Smoked glass door metallic latch snap
+    const latchOsc = ctx.createOscillator();
+    const latchGain = ctx.createGain();
+    latchOsc.type = 'sine';
+    latchOsc.frequency.setValueAtTime(1180, t + 0.42);
+    latchOsc.frequency.exponentialRampToValueAtTime(360, t + 0.465);
+    latchGain.gain.setValueAtTime(0.001, t + 0.42);
+    latchGain.gain.linearRampToValueAtTime(0.11, t + 0.428);
+    latchGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.475);
+    latchOsc.connect(latchGain);
+    latchGain.connect(ctx.destination);
+    latchOsc.start(t + 0.42);
+    latchOsc.stop(t + 0.48);
+  } catch {
+    // non-fatal
+  }
+}

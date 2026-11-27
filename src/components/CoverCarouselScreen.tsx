@@ -1,5 +1,5 @@
 import React from 'react';
-import type { KordaTrack } from '../../shared/kordaTypes';
+import { resolveTrackArtwork, type KordaTrack } from '../../shared/kordaTypes';
 import type { KordaSkin } from '../theme/skins';
 
 interface CoverCarouselScreenProps {
@@ -45,7 +45,9 @@ export const CoverCarouselScreen: React.FC<CoverCarouselScreenProps> = ({ tracks
                 background: skin.screenPanel,
               }}
             >
-              {tr.artworkUrl && <img src={tr.artworkUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+              {resolveTrackArtwork(tr) && (
+                <img src={resolveTrackArtwork(tr)} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              )}
             </button>
           );
         })}

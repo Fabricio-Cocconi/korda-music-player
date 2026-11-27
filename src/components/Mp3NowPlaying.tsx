@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Disc3, Heart, ListMusic, Repeat, Shuffle, Sliders } from 'lucide-react';
+import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
 import { useKorda } from '../state/kordaContext';
 
@@ -25,6 +26,12 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
 }) => {
   const { skin, currentTrack, playing, positionMs, durationMs, volume, shuffle, repeat, isLiked, seekTo } = useKorda();
   const [bars, setBars] = useState<number[]>(Array.from({ length: 16 }, () => 0.12));
+  const [artFailed, setArtFailed] = useState(false);
+  const artUrl = resolveTrackArtwork(currentTrack);
+
+  useEffect(() => {
+    setArtFailed(false);
+  }, [artUrl]);
 
   useEffect(() => {
     if (!playing) {
@@ -71,8 +78,14 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
             justifyContent: 'center',
           }}
         >
-          {currentTrack?.artworkUrl ? (
-            <img src={currentTrack.artworkUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          {artUrl && !artFailed ? (
+            <img
+              src={artUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setArtFailed(true)}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
           ) : (
             <Disc3 size={56} color={skin.accent} />
           )}
