@@ -7,7 +7,7 @@ Reproductor de música de escritorio y móvil con estética de reproductor MP3 c
 ![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
 
-[Página oficial y descargas](https://korda-music-player.vercel.app) · [Descargar Windows (.zip)](https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest) · [Descargar Android (.apk)](https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest) · [Cafecito](https://cafecito.app/kiotogamer03)
+[Página oficial y descargas](https://korda-music-player.vercel.app) · [Descargar Windows (.zip)](https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest) · [Descargar Android (.apk)](https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest) · [Cafecito](https://cafecito.app/fabriciococconi)
 
 ![Interfaz de Korda](./docs/preview.png)
 
@@ -71,7 +71,7 @@ Estudiante de Desarrollo de Software, Ciencia de Datos e Inteligencia Artificial
 
 - GitHub: [github.com/Fabricio-Cocconi](https://github.com/Fabricio-Cocconi)
 - Contacto: `fabriciococconidev@gmail.com`
-- Apoyo al proyecto: [cafecito.app/kiotogamer03](https://cafecito.app/kiotogamer03)
+- Apoyo al proyecto: [cafecito.app/fabriciococconi](https://cafecito.app/fabriciococconi)
 
 ## Licencia
 

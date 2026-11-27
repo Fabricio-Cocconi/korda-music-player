@@ -575,9 +575,9 @@ const Mp3Content: React.FC = () => {
           {
             key: 'cafecito',
             label: 'Invitar un Cafecito ☕',
-            sub: 'cafecito.app/kiotogamer03 · Apoya a Fabricio Cocconi',
+            sub: 'cafecito.app/fabriciococconi · Apoya a Fabricio Cocconi',
             chevron: true,
-            onSelect: () => void window.korda.app.openExternal('https://cafecito.app/kiotogamer03'),
+            onSelect: () => void window.korda.app.openExternal('https://cafecito.app/fabriciococconi'),
           },
           {
             key: 'github',
