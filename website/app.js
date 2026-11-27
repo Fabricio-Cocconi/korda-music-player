@@ -86,6 +86,7 @@ if (flowEl && innerEl) {
   let idx = 0;
   const layout = () => {
     const n = COVERS.length;
+    const spread = window.innerWidth <= 520 ? 116 : 158;
     COVERS.forEach((c, i) => {
       let d = i - idx;
       if (d > n / 2) d -= n;
@@ -93,7 +94,7 @@ if (flowEl && innerEl) {
       const absD = Math.abs(d);
 
       outerCards[i].style.opacity = absD > 4 ? '0' : String(Math.max(0.18, 0.92 - absD * 0.16));
-      outerCards[i].style.transform = `translate(-50%, -50%) translate3d(${d * 158}px, 0, ${-absD * 80 - (absD < 1.1 ? 180 : 0)}px) rotateY(${Math.max(-52, Math.min(52, -d * 24))}deg)`;
+      outerCards[i].style.transform = `translate(-50%, -50%) translate3d(${d * spread}px, 0, ${-absD * 80 - (absD < 1.1 ? 180 : 0)}px) rotateY(${Math.max(-52, Math.min(52, -d * 24))}deg)`;
 
       innerCards[i].style.opacity = absD > 2 ? '0' : String(d === 0 ? 1 : 0.48);
       innerCards[i].style.zIndex = String(10 - Math.round(absD));
@@ -103,6 +104,7 @@ if (flowEl && innerEl) {
     if (innerArtist) innerArtist.textContent = COVERS[idx].artist;
   };
   layout();
+  window.addEventListener('resize', layout, { passive: true });
   setInterval(() => {
     idx = (idx + 1) % COVERS.length;
     layout();
@@ -157,12 +159,15 @@ if (heroAudioBtn) {
   });
 }
 
-// 5. Sticky 3D Scroll Hardware Tour
+// 5. Sticky 3D Scroll Hardware Tour (Responsive Mobile + Desktop)
 const tourEl = document.getElementById('tour');
 const tourMp3 = document.getElementById('tourMp3');
 const tourTitle = document.getElementById('tourScreenTitle');
 const tourMenu = document.getElementById('tourModeMenu');
 const tourTape = document.getElementById('tourModeTape');
+const tourMenuRows = Array.from(document.querySelectorAll('#tourModeMenu .tm-row'));
+const tourWheelTicks = document.querySelector('#tourWheel .wheel-ticks');
+const tourSteps = Array.from(document.querySelectorAll('#tourSteps span'));
 const lineA = document.getElementById('lineA');
 const lineB = document.getElementById('lineB');
 const lineC = document.getElementById('lineC');
@@ -173,39 +178,68 @@ const callA = document.getElementById('calloutA');
 const callB = document.getElementById('calloutB');
 const callC = document.getElementById('calloutC');
 
-const onScrollTour = () => {
+let tourRaf = 0;
+const renderScrollTour = () => {
+  tourRaf = 0;
   if (!tourEl || !tourMp3) return;
+  const isMobile = window.innerWidth <= 860;
   const r = tourEl.getBoundingClientRect();
   const total = Math.max(1, tourEl.offsetHeight - window.innerHeight);
   const p = Math.max(0, Math.min(1, -r.top / total));
 
-  const scale = 0.88 + Math.sin(p * Math.PI) * 0.14;
-  const ry = (p - 0.5) * 20;
-  tourMp3.style.transform = `scale(${scale.toFixed(3)}) perspective(900px) rotateY(${ry.toFixed(2)}deg)`;
+  // Smooth full S-curve 3D showcase turn that sweeps cleanly and settles dead-center (0deg) on Cassette VU
+  const baseScale = isMobile ? (window.innerHeight < 720 ? 0.78 : 0.86) : 0.90;
+  const scale = baseScale + Math.sin(p * Math.PI) * (isMobile ? 0.06 : 0.12);
+  const ry = Math.sin(p * Math.PI * 2) * (isMobile ? 16 : 20);
+  const rx = Math.sin(p * Math.PI) * 5;
+  tourMp3.style.transform = `perspective(1000px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
 
+  if (tourWheelTicks) {
+    tourWheelTicks.style.transform = `rotate(${(p * 360).toFixed(1)}deg)`;
+  }
+
+  // Highlight active menu row before switching into Cassette VU
+  const inTape = p >= 0.58;
+  if (!inTape && tourMenuRows.length > 0) {
+    const activeIdx = Math.min(tourMenuRows.length - 1, Math.floor((p / 0.58) * tourMenuRows.length));
+    tourMenuRows.forEach((row, idx) => row.classList.toggle('active', idx === activeIdx));
+  }
+
+  // Mobile single-card step indicator (0 -> 01 OLED, 1 -> 02 Wheel, 2 -> 03 Cassette)
+  const mobileStep = p < 0.34 ? 0 : p < 0.64 ? 1 : 2;
+  if (callA) callA.classList.toggle('mobile-active', mobileStep === 0);
+  if (callB) callB.classList.toggle('mobile-active', mobileStep === 1);
+  if (callC) callC.classList.toggle('mobile-active', mobileStep === 2);
+  tourSteps.forEach((el, idx) => el.classList.toggle('active', idx === mobileStep));
+
+  // Desktop SVG callout lines
   const pA = Math.max(0, Math.min(1, (p - 0.10) / 0.22));
   const pB = Math.max(0, Math.min(1, (p - 0.36) / 0.22));
   const pC = Math.max(0, Math.min(1, (p - 0.64) / 0.22));
 
   if (lineA) lineA.style.strokeDashoffset = String(420 * (1 - pA));
   if (dotA) dotA.style.opacity = String(pA > 0.05 ? 1 : 0);
-  if (callA) callA.classList.toggle('show', pA > 0.55);
+  if (callA) callA.classList.toggle('show', !isMobile && pA > 0.55);
 
   if (lineB) lineB.style.strokeDashoffset = String(420 * (1 - pB));
   if (dotB) dotB.style.opacity = String(pB > 0.05 ? 1 : 0);
-  if (callB) callB.classList.toggle('show', pB > 0.55);
+  if (callB) callB.classList.toggle('show', !isMobile && pB > 0.55);
 
   if (lineC) lineC.style.strokeDashoffset = String(420 * (1 - pC));
   if (dotC) dotC.style.opacity = String(pC > 0.05 ? 1 : 0);
-  if (callC) callC.classList.toggle('show', pC > 0.55);
+  if (callC) callC.classList.toggle('show', !isMobile && pC > 0.55);
 
-  const inTape = p > 0.6;
   if (tourMenu) tourMenu.classList.toggle('active', !inTape);
   if (tourTape) tourTape.classList.toggle('active', inTape);
   if (tourTitle) tourTitle.textContent = inTape ? 'Estudio Cassette' : 'KORDA MP3';
 };
+
+const onScrollTour = () => {
+  if (!tourRaf) tourRaf = requestAnimationFrame(renderScrollTour);
+};
 window.addEventListener('scroll', onScrollTour, { passive: true });
-onScrollTour();
+window.addEventListener('resize', onScrollTour, { passive: true });
+renderScrollTour();
 
 // 6. Interactive 7-Finish Customiser + Live Circular Wheel
 const customDevice = document.getElementById('customDevice');
