@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_KORDA_SETTINGS,
+  resolveTrackArtwork,
   type KordaEqConfig,
   type KordaPlaylist,
   type KordaSettings,
@@ -253,6 +254,64 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const currentTrack = queue[queueIndex] ?? null;
   const skin = KORDA_SKINS[settings.skin] ?? KORDA_SKINS.STUDIO_JADE;
 
+  useEffect(() => {
+    (window as unknown as { __kordaMediaSeek?: (ms: number) => void }).__kordaMediaSeek = (ms: number) => {
+      studioEngine.seekTo(ms);
+      setPositionMs(ms);
+    };
+    return () => {
+      delete (window as unknown as { __kordaMediaSeek?: (ms: number) => void }).__kordaMediaSeek;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentTrack) return;
+    const artwork = resolveTrackArtwork(currentTrack) ?? '';
+    try {
+      (
+        window as unknown as {
+          __KORDA_ANDROID__?: {
+            updateMediaNotification?: (
+              t: string,
+              a: string,
+              art: string,
+              p: boolean,
+              pos: number,
+              dur: number,
+            ) => void;
+          };
+        }
+      ).__KORDA_ANDROID__?.updateMediaNotification?.(
+        currentTrack.title,
+        currentTrack.artistDisplay,
+        artwork,
+        playing,
+        Math.round(positionMs),
+        Math.round(durationMs),
+      );
+    } catch {
+      // ignore non-Android
+    }
+
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: currentTrack.title,
+          artist: currentTrack.artistDisplay,
+          album: currentTrack.albumTitle ?? 'KORDA',
+          artwork: artwork ? [{ src: artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
+        });
+        navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+        navigator.mediaSession.setActionHandler('play', () => togglePlayPause());
+        navigator.mediaSession.setActionHandler('pause', () => togglePlayPause());
+        navigator.mediaSession.setActionHandler('previoustrack', () => void previousTrack());
+        navigator.mediaSession.setActionHandler('nexttrack', () => void nextTrack());
+      } catch {
+        // ignore unsupported mediaSession actions
+      }
+    }
+  }, [currentTrack, playing, durationMs, togglePlayPause, previousTrack, nextTrack]);
+
   return (
     <KordaContext.Provider
       value={{
@@ -298,6 +357,27 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         seekTo: (ms) => {
           studioEngine.seekTo(ms);
           setPositionMs(ms);
+          const tr = stateRef.current.queue[stateRef.current.queueIndex];
+          if (tr) {
+            try {
+              (
+                window as unknown as {
+                  __KORDA_ANDROID__?: {
+                    updateMediaNotification?: (t: string, a: string, art: string, p: boolean, pos: number, dur: number) => void;
+                  };
+                }
+              ).__KORDA_ANDROID__?.updateMediaNotification?.(
+                tr.title,
+                tr.artistDisplay,
+                resolveTrackArtwork(tr) ?? '',
+                playing,
+                Math.round(ms),
+                Math.round(durationMs),
+              );
+            } catch {
+              // ignore
+            }
+          }
         },
         setVolume,
         stepVolume,

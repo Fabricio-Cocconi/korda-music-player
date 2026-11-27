@@ -42,6 +42,9 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
     vh: typeof window !== 'undefined' ? window.innerHeight : 870,
   }));
   const isSplit = settings.windowMode === 'SPLIT';
+  const isAndroid =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__);
 
   useEffect(() => {
     const onResize = () => setViewport({ vw: window.innerWidth, vh: window.innerHeight });
@@ -52,9 +55,11 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
   const isCompactPhone = !isSplit && (viewport.vh < 780 || viewport.vw < 430);
   const wheelDiameter = isSplit
     ? 256
-    : isCompactPhone
-      ? Math.round(Math.max(194, Math.min(244, viewport.vh * 0.285)))
-      : 244;
+    : isAndroid
+      ? Math.round(Math.max(198, Math.min(242, viewport.vh * 0.275)))
+      : isCompactPhone
+        ? Math.round(Math.max(194, Math.min(244, viewport.vh * 0.285)))
+        : 244;
 
   useEffect(() => {
     if (!playing) {
@@ -82,7 +87,7 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
         overflow: 'hidden',
       }}
     >
-      <Mp3WindowBar />
+      {!isAndroid && <Mp3WindowBar />}
 
       <div
         style={{
@@ -91,7 +96,13 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: isSplit ? 14 : isCompactPhone ? '6px 8px calc(10px + env(safe-area-inset-bottom, 0px))' : '8px 10px 12px',
+          padding: isSplit
+            ? 14
+            : isAndroid
+              ? 'max(6px, env(safe-area-inset-top, 0px)) 6px max(8px, env(safe-area-inset-bottom, 0px))'
+              : isCompactPhone
+                ? '6px 8px calc(10px + env(safe-area-inset-bottom, 0px))'
+                : '8px 10px 12px',
           background: `radial-gradient(circle at 50% 25%, ${skin.vuGlow}, #04060c 72%)`,
         }}
       >
@@ -108,11 +119,17 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
           style={{
             position: 'relative',
             width: '100%',
-            maxWidth: isSplit ? 980 : 428,
+            maxWidth: isSplit ? 980 : isAndroid ? '100%' : 428,
             height: '100%',
-            maxHeight: isSplit ? 610 : 818,
-            padding: isSplit ? '16px 18px' : isCompactPhone ? '11px 12px 14px' : '14px 15px 18px',
-            borderRadius: 34,
+            maxHeight: isSplit ? 610 : isAndroid ? '100%' : 818,
+            padding: isSplit
+              ? '16px 18px'
+              : isAndroid
+                ? '12px 12px 14px'
+                : isCompactPhone
+                  ? '11px 12px 14px'
+                  : '14px 15px 18px',
+            borderRadius: isAndroid ? 28 : 34,
             background: `linear-gradient(172deg, ${skin.bodyTop} 0%, ${skin.bodyBottom} 100%)`,
             border: `1.5px solid ${skin.bodyBorder}`,
             boxShadow: '0 24px 54px rgba(0,0,0,0.72), inset 0 1px 1px rgba(255,255,255,0.24)',
@@ -310,7 +327,7 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                   cursor: 'pointer',
                 }}
               >
-                <Disc3 size={12} color={skin.accent} /> CINTA VU (T)
+                <Disc3 size={12} color={skin.accent} /> {isAndroid ? 'CINTA VU' : 'CINTA VU (T)'}
               </button>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>

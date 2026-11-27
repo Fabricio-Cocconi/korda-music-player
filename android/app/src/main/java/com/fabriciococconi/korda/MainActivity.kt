@@ -1,10 +1,13 @@
 package com.fabriciococconi.korda
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
@@ -16,6 +19,7 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +38,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
 
     private val openAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -58,6 +66,12 @@ class MainActivity : ComponentActivity() {
 
         window.statusBarColor = Color.parseColor("#050811")
         window.navigationBarColor = Color.parseColor("#050811")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
         server = KordaLocalServer(applicationContext)
         val port = server.start()
@@ -88,12 +102,33 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        KordaMediaBus.actionListener = { action ->
+            if (::webView.isInitialized) {
+                webView.post {
+                    webView.evaluateJavascript("window.__kordaMediaKey && window.__kordaMediaKey(${JSONObject.quote(action)})", null)
+                }
+            }
+        }
+        KordaMediaBus.seekListener = { posMs ->
+            if (::webView.isInitialized) {
+                webView.post {
+                    webView.evaluateJavascript("window.__kordaMediaSeek && window.__kordaMediaSeek($posMs)", null)
+                }
+            }
+        }
+
         onBackPressedDispatcher.addCallback(this, backCallback)
         setContentView(webView)
         webView.loadUrl("http://127.0.0.1:$port/?token=${server.token}")
     }
 
     override fun onDestroy() {
+        KordaMediaBus.actionListener = null
+        KordaMediaBus.seekListener = null
+        try {
+            stopService(Intent(this, KordaMediaService::class.java))
+        } catch (_: Exception) {
+        }
         if (::server.isInitialized) server.stop()
         super.onDestroy()
     }
@@ -223,6 +258,34 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 pendingPickId = cbId
                 openAudioLauncher.launch(arrayOf("audio/*"))
+            }
+        }
+
+        @JavascriptInterface
+        fun updateMediaNotification(
+            title: String,
+            artist: String,
+            artworkUrl: String,
+            isPlaying: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+        ) {
+            try {
+                val intent = Intent(this@MainActivity, KordaMediaService::class.java).apply {
+                    action = KordaMediaService.ACTION_UPDATE
+                    putExtra(KordaMediaService.EXTRA_TITLE, title)
+                    putExtra(KordaMediaService.EXTRA_ARTIST, artist)
+                    putExtra(KordaMediaService.EXTRA_ARTWORK, artworkUrl)
+                    putExtra(KordaMediaService.EXTRA_PLAYING, isPlaying)
+                    putExtra(KordaMediaService.EXTRA_POSITION, positionMs)
+                    putExtra(KordaMediaService.EXTRA_DURATION, durationMs)
+                }
+                if (isPlaying) {
+                    ContextCompat.startForegroundService(this@MainActivity, intent)
+                } else {
+                    startService(intent)
+                }
+            } catch (_: Exception) {
             }
         }
     }

@@ -12,8 +12,8 @@ android {
     applicationId = "com.fabriciococconi.korda"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1.0"
+    versionCode = 3
+    versionName = "1.2.0"
   }
 
   val keystorePath = (project.findProperty("kordaKeystore") as String?)
@@ -67,4 +67,5 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.activity.ktx)
   implementation(libs.androidx.webkit)
+  implementation(libs.androidx.media)
 }
