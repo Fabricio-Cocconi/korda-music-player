@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-electron/
+release/
+build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/www/
+*.jks
+*.keystore
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vercel

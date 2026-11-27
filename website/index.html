@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KORDA — Reproductor MP3 clásico reinventado para Windows PC (MIT Open Source)</title>
+    <meta
+      name="description"
+      content="KORDA: reproductor MP3 de bolsillo para Windows con rueda circular LED, Estudio Cassette con vúmetros estéreo L/R, 7 acabados anodizados y música gratis sin iniciar sesión."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <header class="nav" role="banner">
+      <a class="nav-brand" href="#hero" aria-label="Korda inicio">
+        <span class="nav-dot"></span>
+        <span>KORDA</span>
+      </a>
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="#tour">Recorrido 3D</a>
+        <a href="#customise">Acabados</a>
+        <a href="#features">Estudio VU</a>
+        <a href="#specs">Specs</a>
+        <a href="#autor">Autor</a>
+        <a class="nav-support" href="https://cafecito.app/kiotogamer03" target="_blank" rel="noopener noreferrer">Cafecito</a>
+        <a
+          class="nav-cta"
+          href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Descargar
+        </a>
+      </nav>
+    </header>
+
+    <main>
+      <!-- HERO WITH 3D FLOWING ORIGINAL COVERS & CENTERED MP3 HARDWARE -->
+      <section class="hero" id="hero">
+        <p class="eyebrow">OPEN SOURCE MIT · WINDOWS PC &amp; ANDROID APK</p>
+        <h1 class="wordmark glitter" data-glitter aria-label="KORDA">
+          <span class="g-text">KORDA</span>
+          <span class="g-flakes-a" aria-hidden="true">KORDA</span>
+          <span class="g-flakes-b" aria-hidden="true">KORDA</span>
+          <span class="g-sheen" aria-hidden="true">KORDA</span>
+        </h1>
+        <p class="hero-sub">
+          La magia del reproductor MP3 clásico en tu PC y Android: rueda táctil circular con 24 LEDs, pletina Cassette con vúmetros estéreo y catálogo gratis sin cuentas.
+        </p>
+
+        <div class="hero-stage" id="heroStage">
+          <div class="flow" id="flow" aria-hidden="true"></div>
+
+          <figure class="korda-mp3 hero-mp3" id="heroMp3" aria-label="Reproductor MP3 KORDA">
+            <div class="oled-screen">
+              <div class="hero-boot" id="heroBootOverlay" title="Clic para repetir animación KORDA">
+                <svg class="boot-emblem" width="42" height="42" viewBox="0 0 48 48" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="webBootArc" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#2be8b0" />
+                      <stop offset="100%" stop-color="#38bdf8" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M 13.4 34.6 A 15 15 0 1 1 34.6 34.6" fill="none" stroke="url(#webBootArc)" stroke-width="3.6" stroke-linecap="round" />
+                  <circle cx="24" cy="24" r="6" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.24)" stroke-width="1" />
+                  <circle cx="30" cy="18" r="2.6" fill="#2be8b0" />
+                </svg>
+                <div class="boot-word">KORDA</div>
+                <div class="boot-sub">POCKET MP3 · HI-FI</div>
+                <div class="boot-bar"><i></i></div>
+              </div>
+              <div class="oled-top" id="heroOledTop" title="Clic para repetir intro KORDA">
+                <span class="oled-dot"></span>
+                <span class="oled-title">Carátulas 3D</span>
+                <span class="oled-badge">INTRO ↻</span>
+              </div>
+              <div class="inner-stage" id="innerStage"></div>
+              <div class="oled-meta">
+                <div class="om-title" id="innerTitle">Midnight Jade</div>
+                <div class="om-artist" id="innerArtist">Korda Session 01</div>
+              </div>
+              <div class="oled-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+
+            <div class="wheel-bay">
+              <div class="korda-wheel" aria-hidden="true">
+                <div class="wheel-ticks"></div>
+                <span class="wl wl-top">MENU</span>
+                <span class="wl wl-left">&#9664;&#9664;</span>
+                <span class="wl wl-right">&#9654;&#9654;</span>
+                <span class="wl wl-bot">&#9654;&#10074;&#10074;</span>
+                <div class="wheel-center"><i></i></div>
+              </div>
+              <div class="bay-pills" aria-hidden="true">
+                <span>CINTA VU (T)</span>
+                <span class="zero-tag">0-LOGIN</span>
+                <span>TU RADAR</span>
+              </div>
+            </div>
+          </figure>
+        </div>
+
+        <div class="hero-actions">
+          <a
+            class="btn btn-primary"
+            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Descargar Windows (.zip)
+          </a>
+          <a
+            class="btn btn-android"
+            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Descargar APK (Android)
+          </a>
+          <button class="btn btn-demo" id="heroAudioBtn" type="button">
+            &#9654; Probar Synth Demo
+          </button>
+          <a class="btn btn-cafecito" href="https://cafecito.app/kiotogamer03" target="_blank" rel="noopener noreferrer">
+            Invitar un Cafecito
+          </a>
+        </div>
+      </section>
+
+      <!-- MANIFESTO -->
+      <section class="statement reveal" id="statement">
+        <h2>
+          Un reproductor MP3 de bolsillo,<br />
+          <span>reinventado desde cero.</span>
+        </h2>
+        <p>
+          Sin interfaces sobrecargadas ni suscripciones mensuales. Gira la rueda circular de LEDs, pasa a la pletina CrO₂ con vúmetros en tiempo real y arma Tu Radar musical directo en tu PC.
+        </p>
+      </section>
+
+      <!-- STICKY 3D SCROLL HARDWARE TOUR -->
+      <section class="tour" id="tour">
+        <div class="tour-sticky">
+          <div class="tour-glow" aria-hidden="true"></div>
+          <div class="tour-rig">
+            <div class="korda-mp3 tour-mp3" id="tourMp3">
+              <div class="oled-screen">
+                <div class="oled-top">
+                  <span class="oled-dot"></span>
+                  <span class="oled-title" id="tourScreenTitle">KORDA MP3</span>
+                  <span class="oled-badge">24-BIT</span>
+                </div>
+
+                <!-- Mode A: Menu -->
+                <div class="tour-mode active" id="tourModeMenu">
+                  <div class="tm-row active"><span>Estudio Cassette &amp; VU</span><span>&#8250;</span></div>
+                  <div class="tm-row"><span>Tu Sintonía (Radar)</span><span>&#8250;</span></div>
+                  <div class="tm-row"><span>Carátulas 3D</span><span>&#8250;</span></div>
+                  <div class="tm-row"><span>Buscar Música (0 Login)</span><span>&#8250;</span></div>
+                  <div class="tm-row"><span>Acabados &amp; Chasis</span><span>&#8250;</span></div>
+                </div>
+
+                <!-- Mode B: Cassette preview on scroll -->
+                <div class="tour-mode" id="tourModeTape">
+                  <div class="mini-vu-pair">
+                    <div class="mvp"><span>L</span><div class="mvp-needle"></div></div>
+                    <div class="mvp"><span>R</span><div class="mvp-needle r"></div></div>
+                  </div>
+                  <div class="mini-cassette">
+                    <div class="mc-lbl">KORDA CrO₂ 90 · EN VIVO</div>
+                    <div class="mc-reels"><i class="spin"></i><span></span><i class="spin"></i></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="wheel-bay">
+                <div class="korda-wheel" id="tourWheel">
+                  <div class="wheel-ticks"></div>
+                  <span class="wl wl-top">MENU</span>
+                  <span class="wl wl-left">&#9664;&#9664;</span>
+                  <span class="wl wl-right">&#9654;&#9654;</span>
+                  <span class="wl wl-bot">&#9654;&#10074;&#10074;</span>
+                  <div class="wheel-center"><i></i></div>
+                </div>
+                <div class="bay-pills">
+                  <span>CINTA VU (T)</span>
+                  <span class="zero-tag">0-LOGIN</span>
+                  <span>TU RADAR</span>
+                </div>
+              </div>
+            </div>
+
+            <svg class="tour-svg" viewBox="0 0 860 660" aria-hidden="true">
+              <path id="lineA" class="callout-line" d="M 320 195 L 250 132 L 220 132" />
+              <circle id="dotA" class="callout-dot" cx="320" cy="195" r="5" />
+              <path id="lineB" class="callout-line" d="M 540 445 L 610 495 L 640 495" />
+              <circle id="dotB" class="callout-dot" cx="540" cy="445" r="5" />
+              <path id="lineC" class="callout-line" d="M 325 275 L 250 385 L 220 385" />
+              <circle id="dotC" class="callout-dot" cx="325" cy="275" r="5" />
+            </svg>
+
+            <div class="callout callout-a" id="calloutA">
+              <span class="callout-tag">01 · OLED + 3D</span>
+              <h3>Pantalla OLED Integrada</h3>
+              <p>Carátulas 3D fluidas, letras karaoke sincronizadas con LRCLIB y listas rápidas con píldora luminosa.</p>
+            </div>
+
+            <div class="callout callout-b" id="calloutB">
+              <span class="callout-tag">02 · 24 Micro-LEDs</span>
+              <h3>Rueda Circular 360°</h3>
+              <p>Gira con el mouse o trackpad con clics sintetizados cada 16°. Ajusta volumen en Cassette y bobina con el centro.</p>
+            </div>
+
+            <div class="callout callout-c" id="calloutC">
+              <span class="callout-tag">03 · Atajo T</span>
+              <h3>Estudio Cassette &amp; VU</h3>
+              <p>Pletina Chrome Type-II con carretes sincronizados y dos agujas balísticas estéreo L/R en tiempo real.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE 7-FINISH CUSTOMISER + LIVE PLAYABLE WHEEL -->
+      <section class="customise reveal" id="customise">
+        <div class="section-head">
+          <p class="eyebrow">Hardware Anodizado</p>
+          <h2>7 acabados para tu MP3. Pruébalos y gira la rueda ahora.</h2>
+          <p class="sub">
+            Arriba de los botones puedes girar la rueda en círculo con el ratón (o usar la ruedita del mouse) para moverte por el menú en vivo.
+          </p>
+        </div>
+
+        <div class="customise-grid">
+          <div class="customise-device-wrap">
+            <div class="korda-mp3 custom-mp3 finish-jade" id="customDevice">
+              <div class="oled-screen">
+                <div class="oled-top">
+                  <span class="oled-dot"></span>
+                  <span class="oled-title">KORDA · Chasis</span>
+                  <span class="oled-badge" id="finishBadge">JADE</span>
+                </div>
+                <div class="demo-menu" id="demoMenu"></div>
+              </div>
+
+              <div class="wheel-bay">
+                <div class="korda-wheel interactive-wheel" id="demoWheel" title="Arrastra circularmente o usa la rueda del mouse">
+                  <div class="wheel-ticks"></div>
+                  <span class="wl wl-top" data-btn="MENU">MENU</span>
+                  <span class="wl wl-left">&#9664;&#9664;</span>
+                  <span class="wl wl-right">&#9654;&#9654;</span>
+                  <span class="wl wl-bot">&#9654;&#10074;&#10074;</span>
+                  <div class="wheel-center" data-btn="CENTER" title="Seleccionar"><i></i></div>
+                </div>
+                <div class="bay-pills">
+                  <span>CINTA VU (T)</span>
+                  <span class="zero-tag">0-LOGIN</span>
+                  <span>TU RADAR</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="chips-panel">
+            <div class="chips-label">Acabados disponibles en KORDA</div>
+            <div class="chips" id="finishChips" role="radiogroup" aria-label="Acabados de KORDA">
+              <button class="chip active" type="button" data-finish="jade" style="--sw:#187361">
+                <span class="chip-dot"></span>Midnight Jade
+              </button>
+              <button class="chip" type="button" data-finish="obsidian" style="--sw:#1c1f27">
+                <span class="chip-dot"></span>Obsidian Pro
+              </button>
+              <button class="chip" type="button" data-finish="silver" style="--sw:#dfe3e8">
+                <span class="chip-dot"></span>Anodised Silver
+              </button>
+              <button class="chip" type="button" data-finish="cobalt" style="--sw:#162b56">
+                <span class="chip-dot"></span>Cobalt Glass
+              </button>
+              <button class="chip" type="button" data-finish="crimson" style="--sw:#5e1728">
+                <span class="chip-dot"></span>Crimson Pulse
+              </button>
+              <button class="chip" type="button" data-finish="copper" style="--sw:#6b3e24">
+                <span class="chip-dot"></span>Copper Bronze
+              </button>
+              <button class="chip" type="button" data-finish="dieter" style="--sw:#eae6de">
+                <span class="chip-dot"></span>Dieter Stone
+              </button>
+            </div>
+            <p class="chips-note">
+              Además puedes activar el modo <strong>Brillo metálico reactivo</strong>, cambiar a vista horizontal Split (<code>1020×680</code>) o colapsar todo al widget <strong>Mini-Deck</strong> (<code>Ctrl+M</code>).
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ANIMATED FEATURES -->
+      <section class="features" id="features">
+        <article class="feature reveal">
+          <div class="f-text">
+            <span class="f-tag">Exclusivo de KORDA</span>
+            <h3>Estudio Cassette &amp; Vúmetros Balísticos</h3>
+            <p>
+              Presiona <code>T</code> o toca <strong>CINTA VU</strong> debajo de la rueda. Primero controla el volumen girando la rueda; pulsa el centro para rebobinar (<code>&#9664;&#9664;</code>) o acelerar (<code>&#9654;&#9654;</code>) los carretes de cinta mientras dos agujas L/R miden el estéreo real.
+            </p>
+          </div>
+          <div class="f-media">
+            <div class="cassette-demo">
+              <div class="vu-row">
+                <div class="vu-card">
+                  <span class="vu-lbl">VU · L</span>
+                  <div class="vu-arc"></div>
+                  <div class="vu-needle" id="vuL"></div>
+                  <span class="vu-led"></span>
+                </div>
+                <div class="vu-card">
+                  <span class="vu-lbl">VU · R</span>
+                  <div class="vu-arc"></div>
+                  <div class="vu-needle" id="vuR"></div>
+                  <span class="vu-led"></span>
+                </div>
+              </div>
+              <div class="tape-shell">
+                <div class="tape-label">
+                  <span>TRUENO · CUANDO EL BAJO SUENA</span>
+                  <span class="tape-cr">CrO₂ 90</span>
+                </div>
+                <div class="tape-window">
+                  <div class="spool"><span class="hub spin"></span></div>
+                  <div class="tape-bar"><span></span></div>
+                  <div class="spool"><span class="hub spin"></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="feature flip reveal">
+          <div class="f-text">
+            <span class="f-tag">100% Gratis · Sin Iniciar Sesión</span>
+            <h3>Tu Sintonía: radar musical en tu PC</h3>
+            <p>
+              Sin formularios, sin cuentas bloqueadas ni planes pagos. Busca cualquier artista, dale Me gusta o síguelo: todo queda guardado localmente en tu Windows para recomendarte música nueva y lanzar tu <strong>Mix Radar Infinito</strong>.
+            </p>
+          </div>
+          <div class="f-media">
+            <div class="dna-card">
+              <div class="dna-head">
+                <span>TU SINTONÍA LOCAL</span>
+                <span class="dna-pill">0 CUENTAS ✓</span>
+              </div>
+              <div class="dna-row"><span>Trueno</span><div class="dna-track"><i style="width:95%"></i></div><span>95%</span></div>
+              <div class="dna-row"><span>Duki</span><div class="dna-track"><i style="width:88%"></i></div><span>88%</span></div>
+              <div class="dna-row"><span>Milo j</span><div class="dna-track"><i style="width:82%"></i></div><span>82%</span></div>
+              <div class="dna-row"><span>YSY A</span><div class="dna-track"><i style="width:76%"></i></div><span>76%</span></div>
+              <div class="dna-foot">Persistente en %APPDATA%\korda-player\korda-state.json</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="feature reveal">
+          <div class="f-text">
+            <span class="f-tag">Escritorio &amp; Actualizaciones</span>
+            <h3>Mini-Deck flotante y Releases automáticos</h3>
+            <p>
+              Pulsa <code>Ctrl+M</code> para transformar el MP3 en una barra flotante de <code>420×132</code> siempre encima de tus ventanas. Cada vez que publiques mejoras en GitHub, KORDA avisará a todos tus usuarios al abrirse.
+            </p>
+          </div>
+          <div class="f-media">
+            <div class="mini-and-glitter">
+              <div class="mini-mock">
+                <div class="mini-art">K</div>
+                <div class="mini-info">
+                  <strong>KORDA Mini-Deck</strong>
+                  <span>420 × 132 px · Siempre visible</span>
+                  <div class="mini-eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                </div>
+                <div class="mini-play">&#9654;</div>
+              </div>
+              <div class="glitter-panel glitter" data-glitter>
+                <span class="g-text">BRILLO METÁLICO</span>
+                <span class="g-flakes-a" aria-hidden="true">BRILLO METÁLICO</span>
+                <span class="g-flakes-b" aria-hidden="true">BRILLO METÁLICO</span>
+                <span class="g-sheen" aria-hidden="true">BRILLO METÁLICO</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- SPECS -->
+      <section class="specs reveal" id="specs">
+        <div class="section-head">
+          <p class="eyebrow">Especificaciones</p>
+          <h2>Código limpio bajo licencia MIT</h2>
+        </div>
+        <div class="spec-table">
+          <div><span>Plataformas</span><strong>Windows PC (.exe) · Android 8+ (.apk)</strong></div>
+          <div><span>Motor Audio</span><strong>Web Audio API + Limitador Dinámico</strong></div>
+          <div><span>Ecualizador</span><strong>5 Bandas + Pre-Gain + Espacial 3D/8D</strong></div>
+          <div><span>Rueda Táctil</span><strong>Circular 360° · 24 LEDs · Clics y Háptica</strong></div>
+          <div><span>Streaming Gratis</span><strong>Catálogo directo sin cuentas + Radio 24/7</strong></div>
+          <div><span>Biblioteca Local</span><strong>Carpetas PC · Selector Audio Android</strong></div>
+          <div><span>Letras</span><strong>Sincronizadas LRCLIB + LRC embebido</strong></div>
+          <div><span>Actualizaciones</span><strong>Automáticas vía GitHub Releases (.zip / .apk)</strong></div>
+          <div><span>Licencia</span><strong>Open Source · MIT License</strong></div>
+        </div>
+      </section>
+
+      <!-- CREATOR & SUPPORT -->
+      <section class="creator reveal" id="autor">
+        <div class="creator-card">
+          <span class="eyebrow">Creador &amp; Desarrollador</span>
+          <h2>Fabricio Cocconi</h2>
+          <p>
+            Estudiante de <strong>Desarrollo de Software, Ciencia de Datos e Inteligencia Artificial</strong>.
+            Desarrollo software abierto y gratuito para PC y móvil mientras avanzo en mi carrera. Si KORDA te gusta y quieres apoyar el proyecto o consultar por desarrollos a medida, puedes escribirme a <strong>fabriciococconidev@gmail.com</strong> o invitarme un cafecito.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest" target="_blank" rel="noopener noreferrer">
+              Descargar Windows (.zip)
+            </a>
+            <a class="btn btn-android" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest" target="_blank" rel="noopener noreferrer">
+              Descargar APK (Android)
+            </a>
+            <a class="btn btn-cafecito" href="https://cafecito.app/kiotogamer03" target="_blank" rel="noopener noreferrer">
+              Apoyar en Cafecito
+            </a>
+            <a class="btn btn-ghost" href="mailto:fabriciococconidev@gmail.com">
+              Contacto
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/Fabricio-Cocconi/korda-music-player" target="_blank" rel="noopener noreferrer">
+              GitHub del Proyecto
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div><strong>KORDA</strong> · Reproductor MP3 Clásico para Windows y Android · © 2026 Fabricio Cocconi · fabriciococconidev@gmail.com</div>
+      <div>Publicado bajo Licencia MIT · Tipografías bajo SIL Open Font License 1.1</div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

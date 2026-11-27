@@ -1,0 +1,26 @@
+@font-face {
+  font-family: 'ArchivoWordmark';
+  src: url('./fonts/archivo_wordmark.ttf') format('truetype');
+  font-weight: 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./fonts/inter.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'InstrumentSans';
+  src: url('./fonts/instrument_sans.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SpaceGrotesk';
+  src: url('./fonts/space_grotesk.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrainsMono';
+  src: url('./fonts/jetbrains_mono.ttf') format('truetype');
+  font-display: swap;
+}

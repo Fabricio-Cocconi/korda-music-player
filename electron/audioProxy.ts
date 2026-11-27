@@ -1,0 +1,165 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import type { StreamResolver } from './catalog/streamResolver.ts';
+import type { KordaStore } from './storage/kordaStore.ts';
+
+function mimeForExt(filePath: string): string {
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.mp3': return 'audio/mpeg';
+    case '.flac': return 'audio/flac';
+    case '.wav': return 'audio/wav';
+    case '.m4a':
+    case '.aac': return 'audio/mp4';
+    case '.ogg':
+    case '.opus': return 'audio/ogg';
+    default: return 'application/octet-stream';
+  }
+}
+
+export class AudioProxyServer {
+  private server: http.Server | null = null;
+  public port = 0;
+
+  constructor(
+    private readonly resolver: StreamResolver,
+    private readonly store: KordaStore,
+  ) {}
+
+  async start(): Promise<number> {
+    if (this.server && this.port > 0) return this.port;
+    this.server = http.createServer((req, res) => {
+      void this.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => {
+      this.server!.listen(0, '127.0.0.1', () => {
+        const addr = this.server!.address();
+        this.port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve();
+      });
+    });
+    return this.port;
+  }
+
+  async stop(): Promise<void> {
+    if (!this.server) return;
+    await new Promise<void>((resolve) => this.server!.close(() => resolve()));
+    this.server = null;
+    this.port = 0;
+  }
+
+  localStreamUrl(key: string): string {
+    return `http://127.0.0.1:${this.port}/local/${encodeURIComponent(key)}`;
+  }
+
+  remoteStreamUrl(videoId: string): string {
+    return `http://127.0.0.1:${this.port}/remote/${encodeURIComponent(videoId)}`;
+  }
+
+  private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Range');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const urlPath = (req.url ?? '/').split('?')[0];
+    if (urlPath.startsWith('/local/')) {
+      const key = decodeURIComponent(urlPath.slice('/local/'.length));
+      const track = this.store.getLocalTrackByKey(key);
+      if (!track?.localPath || !fs.existsSync(track.localPath)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      this.serveFile(track.localPath, req, res);
+      return;
+    }
+
+    if (urlPath.startsWith('/remote/')) {
+      const videoId = decodeURIComponent(urlPath.slice('/remote/'.length));
+      const resolved = await this.resolver.resolve(videoId);
+      if (!resolved) {
+        res.writeHead(502);
+        res.end();
+        return;
+      }
+      await this.pipeUpstream(resolved.url, resolved.userAgent, resolved.mimeType, req, res);
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  }
+
+  private serveFile(filePath: string, req: http.IncomingMessage, res: http.ServerResponse): void {
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const rangeHeader = req.headers.range;
+    const mime = mimeForExt(filePath);
+
+    if (rangeHeader) {
+      const m = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+      const start = m ? Number(m[1]) : 0;
+      const end = m && m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+      res.writeHead(206, {
+        'Content-Type': mime,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Content-Length': Math.max(0, end - start + 1),
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': total,
+      });
+      fs.createReadStream(filePath).pipe(res);
+    }
+  }
+
+  private async pipeUpstream(
+    upstreamUrl: string,
+    userAgent: string,
+    fallbackMime: string,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    try {
+      const headers: Record<string, string> = { 'User-Agent': userAgent };
+      if (req.headers.range) headers.Range = req.headers.range;
+      const upstream = await fetch(upstreamUrl, { headers, signal: AbortSignal.timeout(15000) });
+      const outHeaders: Record<string, string> = {
+        'Content-Type': upstream.headers.get('content-type') ?? fallbackMime,
+        'Accept-Ranges': 'bytes',
+      };
+      const cr = upstream.headers.get('content-range');
+      const cl = upstream.headers.get('content-length');
+      if (cr) outHeaders['Content-Range'] = cr;
+      if (cl) outHeaders['Content-Length'] = cl;
+
+      res.writeHead(upstream.status, outHeaders);
+      if (!upstream.body) {
+        res.end();
+        return;
+      }
+      const reader = upstream.body.getReader();
+      req.on('close', () => {
+        void reader.cancel().catch(() => {});
+      });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.writableEnded) res.write(value);
+      }
+      res.end();
+    } catch {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    }
+  }
+}

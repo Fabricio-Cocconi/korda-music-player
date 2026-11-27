@@ -1,0 +1,373 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_KORDA_SETTINGS,
+  type KordaEqConfig,
+  type KordaPlaylist,
+  type KordaSettings,
+  type KordaShelf,
+  type KordaSkinId,
+  type KordaTasteArtist,
+  type KordaTrack,
+  type KordaWindowMode,
+  type LyricsPayload,
+} from '../../shared/kordaTypes';
+import { studioEngine } from '../audio/studioEngine';
+import { KORDA_SKINS, type KordaSkin } from '../theme/skins';
+
+export type RepeatMode = 'OFF' | 'ALL' | 'ONE';
+
+interface KordaContextValue {
+  ready: boolean;
+  appVersion: string;
+  settings: KordaSettings;
+  skin: KordaSkin;
+  folders: string[];
+  localTracks: KordaTrack[];
+  likedTracks: KordaTrack[];
+  playlists: KordaPlaylist[];
+  tasteArtists: KordaTasteArtist[];
+  recentSearches: string[];
+  radarShelves: KordaShelf[];
+  radarLoading: boolean;
+  queue: KordaTrack[];
+  queueIndex: number;
+  currentTrack: KordaTrack | null;
+  playing: boolean;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  lyrics: LyricsPayload | null;
+  lyricsLoading: boolean;
+  streamError: string | null;
+  refreshRadar: () => Promise<void>;
+  playTracks: (tracks: KordaTrack[], startIdx?: number) => Promise<void>;
+  playNextInQueue: (track: KordaTrack) => void;
+  togglePlayPause: () => void;
+  nextTrack: () => Promise<void>;
+  previousTrack: () => Promise<void>;
+  seekTo: (ms: number) => void;
+  setVolume: (vol: number) => void;
+  stepVolume: (deltaSteps: number) => void;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  toggleLike: (track: KordaTrack) => Promise<void>;
+  isLiked: (trackId: string) => boolean;
+  toggleFollowArtist: (artist: { id?: string; name: string; artworkUrl?: string }) => Promise<void>;
+  isArtistFollowed: (artist: { id?: string; name: string }) => boolean;
+  createPlaylist: (title: string, tracks: KordaTrack[]) => Promise<void>;
+  addToPlaylist: (playlistId: string, track: KordaTrack) => Promise<void>;
+  deletePlaylist: (playlistId: string) => Promise<void>;
+  addFolder: () => Promise<void>;
+  removeFolder: (folder: string) => Promise<void>;
+  updateSettings: (patch: Partial<KordaSettings>) => Promise<void>;
+  setSkin: (skin: KordaSkinId) => Promise<void>;
+  updateEq: (eq: KordaEqConfig) => Promise<void>;
+  setWindowMode: (mode: KordaWindowMode) => Promise<void>;
+  togglePin: () => Promise<void>;
+}
+
+const KordaContext = createContext<KordaContextValue | null>(null);
+
+export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [ready, setReady] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [settings, setSettings] = useState<KordaSettings>(DEFAULT_KORDA_SETTINGS);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [localTracks, setLocalTracks] = useState<KordaTrack[]>([]);
+  const [likedTracks, setLikedTracks] = useState<KordaTrack[]>([]);
+  const [playlists, setPlaylists] = useState<KordaPlaylist[]>([]);
+  const [tasteArtists, setTasteArtists] = useState<KordaTasteArtist[]>([]);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [radarShelves, setRadarShelves] = useState<KordaShelf[]>([]);
+  const [radarLoading, setRadarLoading] = useState(false);
+
+  const [queue, setQueue] = useState<KordaTrack[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [positionMs, setPositionMs] = useState(0);
+  const [durationMs, setDurationMs] = useState(0);
+  const [volume, setVolumeState] = useState(0.85);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('OFF');
+  const [lyrics, setLyrics] = useState<LyricsPayload | null>(null);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
+
+  const stateRef = useRef({ queue, queueIndex, repeat, shuffle, settings });
+  stateRef.current = { queue, queueIndex, repeat, shuffle, settings };
+
+  const loadTrackByIndex = useCallback(async (list: KordaTrack[], idx: number) => {
+    const tr = list[idx];
+    if (!tr) return;
+    setQueue(list);
+    setQueueIndex(idx);
+    setPositionMs(0);
+    setDurationMs(tr.durationMs ?? 0);
+    setStreamError(null);
+    setLyrics(null);
+    setLyricsLoading(true);
+
+    void window.korda.lyrics
+      .lookup({
+        title: tr.title,
+        artist: tr.artistDisplay,
+        album: tr.albumTitle,
+        durationMs: tr.durationMs,
+        embeddedLyrics: tr.embeddedLyrics,
+      })
+      .then((res) => setLyrics(res))
+      .finally(() => setLyricsLoading(false));
+
+    void window.korda.taste.recordPlay(tr).then((res) => setTasteArtists(res.tasteArtists));
+
+    const resolved = await window.korda.catalog.resolveStream(tr);
+    if (!resolved.ok || !resolved.proxyUrl) {
+      setPlaying(false);
+      setStreamError(resolved.errorMessage ?? 'Stream no disponible');
+      return;
+    }
+
+    try {
+      await studioEngine.playUrl(resolved.proxyUrl, stateRef.current.settings.eq, tr.kind === 'LIVE', stateRef.current.settings.crossfadeSec);
+      setPlaying(true);
+    } catch {
+      setPlaying(false);
+      setStreamError('Error al iniciar la reproducción de audio.');
+    }
+  }, []);
+
+  const nextTrack = useCallback(async () => {
+    const { queue: q, queueIndex: i, repeat: rep, shuffle: shuf } = stateRef.current;
+    if (q.length === 0) return;
+    if (rep === 'ONE') {
+      studioEngine.seekTo(0);
+      await studioEngine.play(stateRef.current.settings.eq);
+      return;
+    }
+    let nextIdx = i + 1;
+    if (shuf && q.length > 1) {
+      nextIdx = Math.floor(Math.random() * q.length);
+    } else if (nextIdx >= q.length) {
+      if (rep === 'ALL') nextIdx = 0;
+      else if (stateRef.current.settings.autoplay) {
+        const current = q[i];
+        const extra = current?.source === 'online' ? await window.korda.catalog.radio(current.providerKey) : await window.korda.catalog.radarMix();
+        const fresh = extra.filter((t) => !q.some((x) => x.id === t.id)).slice(0, 12);
+        if (fresh.length > 0) {
+          const merged = [...q, ...fresh];
+          await loadTrackByIndex(merged, q.length);
+          return;
+        }
+        setPlaying(false);
+        return;
+      } else {
+        setPlaying(false);
+        return;
+      }
+    }
+    await loadTrackByIndex(q, nextIdx);
+  }, [loadTrackByIndex]);
+
+  const previousTrack = useCallback(async () => {
+    const { queue: q, queueIndex: i } = stateRef.current;
+    if (q.length === 0) return;
+    if (positionMs > 3000) {
+      studioEngine.seekTo(0);
+      setPositionMs(0);
+      return;
+    }
+    const prevIdx = i > 0 ? i - 1 : q.length - 1;
+    await loadTrackByIndex(q, prevIdx);
+  }, [loadTrackByIndex, positionMs]);
+
+  const togglePlayPause = useCallback(() => {
+    if (playing) {
+      studioEngine.pause();
+      setPlaying(false);
+    } else if (stateRef.current.queue[stateRef.current.queueIndex]) {
+      void studioEngine.play(stateRef.current.settings.eq).then(() => setPlaying(true));
+    }
+  }, [playing]);
+
+  const refreshRadar = useCallback(async () => {
+    setRadarLoading(true);
+    try {
+      const shelves = await window.korda.catalog.radar();
+      setRadarShelves(shelves);
+    } finally {
+      setRadarLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    studioEngine.setCallbacks({
+      onTime: (pos, dur) => {
+        setPositionMs(pos);
+        if (dur > 0) setDurationMs(dur);
+      },
+      onPlayState: (p) => setPlaying(p),
+      onEnded: () => void nextTrack(),
+    });
+
+    void (async () => {
+      const [boot, ver] = await Promise.all([window.korda.bootstrap(), window.korda.app.version()]);
+      setAppVersion(ver);
+      setSettings(boot.settings);
+      setFolders(boot.folders);
+      setLocalTracks(boot.localTracks);
+      setLikedTracks(boot.likedTracks);
+      setPlaylists(boot.playlists);
+      setTasteArtists(boot.tasteArtists);
+      setRecentSearches(boot.recentSearches);
+      studioEngine.applyEq(boot.settings.eq);
+      studioEngine.setVolume(volume);
+      setReady(true);
+      void refreshRadar();
+    })();
+  }, [nextTrack, refreshRadar]);
+
+  useEffect(() => {
+    return window.korda.onMediaKey((action) => {
+      if (action === 'PLAY_PAUSE') togglePlayPause();
+      else if (action === 'NEXT') void nextTrack();
+      else if (action === 'PREVIOUS') void previousTrack();
+    });
+  }, [nextTrack, previousTrack, togglePlayPause]);
+
+  const setVolume = useCallback((v: number) => {
+    const clamped = Math.max(0, Math.min(1, v));
+    setVolumeState(clamped);
+    studioEngine.setVolume(clamped);
+  }, []);
+
+  const stepVolume = useCallback((deltaSteps: number) => {
+    setVolumeState((prev) => {
+      const next = Math.max(0, Math.min(1, Math.round((prev + deltaSteps * 0.04) * 100) / 100));
+      studioEngine.setVolume(next);
+      return next;
+    });
+  }, []);
+
+  const currentTrack = queue[queueIndex] ?? null;
+  const skin = KORDA_SKINS[settings.skin] ?? KORDA_SKINS.STUDIO_JADE;
+
+  return (
+    <KordaContext.Provider
+      value={{
+        ready,
+        appVersion,
+        settings,
+        skin,
+        folders,
+        localTracks,
+        likedTracks,
+        playlists,
+        tasteArtists,
+        recentSearches,
+        radarShelves,
+        radarLoading,
+        queue,
+        queueIndex,
+        currentTrack,
+        playing,
+        positionMs,
+        durationMs,
+        volume,
+        shuffle,
+        repeat,
+        lyrics,
+        lyricsLoading,
+        streamError,
+        refreshRadar,
+        playTracks: async (tracks, startIdx = 0) => {
+          if (tracks.length > 0) await loadTrackByIndex(tracks, startIdx);
+        },
+        playNextInQueue: (track) => {
+          setQueue((prev) => {
+            if (prev.length === 0) return [track];
+            const copy = prev.filter((x) => x.id !== track.id);
+            copy.splice(Math.min(copy.length, queueIndex + 1), 0, track);
+            return copy;
+          });
+        },
+        togglePlayPause,
+        nextTrack,
+        previousTrack,
+        seekTo: (ms) => {
+          studioEngine.seekTo(ms);
+          setPositionMs(ms);
+        },
+        setVolume,
+        stepVolume,
+        toggleShuffle: () => setShuffle((s) => !s),
+        cycleRepeat: () => setRepeat((r) => (r === 'OFF' ? 'ALL' : r === 'ALL' ? 'ONE' : 'OFF')),
+        toggleLike: async (track) => {
+          const res = await window.korda.taste.toggleLike(track);
+          setLikedTracks(res.likedTracks);
+          setTasteArtists(res.tasteArtists);
+          void refreshRadar();
+        },
+        isLiked: (id) => likedTracks.some((t) => t.id === id),
+        toggleFollowArtist: async (artist) => {
+          const updated = await window.korda.taste.toggleFollowArtist(artist);
+          setTasteArtists(updated);
+          void refreshRadar();
+        },
+        isArtistFollowed: (artist) =>
+          tasteArtists.some((a) => Boolean(a.followed) && ((artist.id && a.id === artist.id) || a.name.toLowerCase() === artist.name.toLowerCase())),
+        createPlaylist: async (title, tracks) => {
+          setPlaylists(await window.korda.taste.createPlaylist(title, tracks));
+        },
+        addToPlaylist: async (playlistId, track) => {
+          setPlaylists(await window.korda.taste.addToPlaylist(playlistId, track));
+        },
+        deletePlaylist: async (playlistId) => {
+          setPlaylists(await window.korda.taste.deletePlaylist(playlistId));
+        },
+        addFolder: async () => {
+          const dir = await window.korda.dialogs.pickFolder();
+          if (!dir) return;
+          const res = await window.korda.local.addFolder(dir);
+          setFolders(res.folders);
+          setLocalTracks(res.tracks);
+        },
+        removeFolder: async (dir) => {
+          const res = await window.korda.local.removeFolder(dir);
+          setFolders(res.folders);
+          setLocalTracks(res.tracks);
+        },
+        updateSettings: async (patch) => {
+          const next = await window.korda.settings.update(patch);
+          setSettings(next);
+        },
+        setSkin: async (s) => {
+          const next = await window.korda.settings.update({ skin: s });
+          setSettings(next);
+        },
+        updateEq: async (eq) => {
+          studioEngine.applyEq(eq);
+          const next = await window.korda.settings.update({ eq });
+          setSettings(next);
+        },
+        setWindowMode: async (mode) => {
+          const next = await window.korda.window.setMode(mode);
+          setSettings(next);
+        },
+        togglePin: async () => {
+          const next = await window.korda.window.setAlwaysOnTop(!settings.alwaysOnTop);
+          setSettings(next);
+        },
+      }}
+    >
+      {children}
+    </KordaContext.Provider>
+  );
+};
+
+export function useKorda(): KordaContextValue {
+  const ctx = useContext(KordaContext);
+  if (!ctx) throw new Error('useKorda must be used inside KordaProvider');
+  return ctx;
+}

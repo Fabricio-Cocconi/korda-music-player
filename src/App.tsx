@@ -1,0 +1,979 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  EQ_PRESETS,
+  type KordaAlbum,
+  type KordaArtist,
+  type KordaArtistDetail,
+  type KordaSearchResults,
+  type KordaSpatialMode,
+  type KordaTrack,
+  type UpdateCheckResult,
+} from '../shared/kordaTypes';
+import { playStartupChord } from './audio/uiSynth';
+import { CassetteVuScreen } from './components/CassetteVuScreen';
+import { CoverCarouselScreen } from './components/CoverCarouselScreen';
+import { KordaBootSplash } from './components/KordaBootSplash';
+import type { WheelAction } from './components/KordaWheel';
+import { MiniBarView } from './components/MiniBarView';
+import { Mp3DeviceShell } from './components/Mp3DeviceShell';
+import { Mp3ListScreen, type Mp3Row } from './components/Mp3ListScreen';
+import { formatMmSs, Mp3NowPlaying, type NowPlayingMode } from './components/Mp3NowPlaying';
+import { KordaProvider, useKorda } from './state/kordaContext';
+import { SKIN_LIST } from './theme/skins';
+
+type ScreenNode =
+  | { id: 'HOME'; cursor: number }
+  | { id: 'PARA_TI'; cursor: number }
+  | { id: 'SEARCH'; cursor: number }
+  | { id: 'RADAR'; cursor: number }
+  | { id: 'CASSETTE_VU'; cursor: number }
+  | { id: 'COVER_FLOW'; cursor: number }
+  | { id: 'LIKED'; cursor: number }
+  | { id: 'PLAYLISTS'; cursor: number }
+  | { id: 'PLAYLIST_DETAIL'; playlistId: string; title: string; cursor: number }
+  | { id: 'LIVE_RADIO'; cursor: number }
+  | { id: 'LOCAL'; cursor: number }
+  | { id: 'ARTIST_DETAIL'; artist: KordaArtist; cursor: number }
+  | { id: 'ALBUM_DETAIL'; album: KordaAlbum; cursor: number }
+  | { id: 'NOW_PLAYING'; cursor: number }
+  | { id: 'LYRICS'; cursor: number }
+  | { id: 'EQ'; cursor: number }
+  | { id: 'FINISHES'; cursor: number }
+  | { id: 'ABOUT'; cursor: number };
+
+function screenTitle(node: ScreenNode): string {
+  switch (node.id) {
+    case 'HOME': return 'KORDA';
+    case 'PARA_TI': return 'Para Ti';
+    case 'SEARCH': return 'Buscar Música';
+    case 'RADAR': return 'Tu Sintonía';
+    case 'CASSETTE_VU': return 'Estudio Cassette';
+    case 'COVER_FLOW': return 'Carátulas 3D';
+    case 'LIKED': return 'Me Gusta';
+    case 'PLAYLISTS': return 'Playlists';
+    case 'PLAYLIST_DETAIL': return node.title;
+    case 'LIVE_RADIO': return 'Radio 24/7';
+    case 'LOCAL': return typeof window !== 'undefined' && Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__) ? 'Música en tu Teléfono' : 'Música en tu PC';
+    case 'ARTIST_DETAIL': return node.artist.name;
+    case 'ALBUM_DETAIL': return node.album.title;
+    case 'NOW_PLAYING': return 'Reproduciendo';
+    case 'LYRICS': return 'Letras';
+    case 'EQ': return 'Ecualizador 5B';
+    case 'FINISHES': return 'Acabados & Chasis';
+    case 'ABOUT': return 'Acerca de KORDA';
+  }
+}
+
+const Mp3Content: React.FC = () => {
+  const {
+    ready,
+    appVersion,
+    settings,
+    skin,
+    folders,
+    localTracks,
+    likedTracks,
+    playlists,
+    tasteArtists,
+    radarShelves,
+    currentTrack,
+    playing,
+    positionMs,
+    durationMs,
+    lyrics,
+    lyricsLoading,
+    streamError,
+    playTracks,
+    togglePlayPause,
+    nextTrack,
+    previousTrack,
+    seekTo,
+    stepVolume,
+    toggleShuffle,
+    cycleRepeat,
+    toggleLike,
+    isLiked,
+    toggleFollowArtist,
+    isArtistFollowed,
+    createPlaylist,
+    deletePlaylist,
+    addFolder,
+    removeFolder,
+    setSkin,
+    updateEq,
+    updateSettings,
+    setWindowMode,
+    refreshRadar,
+  } = useKorda();
+
+  const [stack, setStack] = useState<ScreenNode[]>([{ id: 'HOME', cursor: 0 }]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<KordaSearchResults | null>(null);
+  const [artistDetail, setArtistDetail] = useState<KordaArtistDetail | null>(null);
+  const [albumDetail, setAlbumDetail] = useState<{ album: KordaAlbum; tracks: KordaTrack[] } | null>(null);
+  const [liveStations, setLiveStations] = useState<KordaTrack[]>([]);
+  const [newPlTitle, setNewPlTitle] = useState('');
+  const [updateBanner, setUpdateBanner] = useState<UpdateCheckResult | null>(null);
+  const [updateCheckText, setUpdateCheckText] = useState<string | null>(null);
+  const [bootDone, setBootDone] = useState(false);
+
+  const isAndroid =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__);
+
+  // NowPlaying wheel state
+  const [npMode, setNpMode] = useState<NowPlayingMode>('VOL');
+  const [npActionIdx, setNpActionIdx] = useState(0);
+  const [npShowVol, setNpShowVol] = useState(false);
+  const npVolTimer = useRef<number | null>(null);
+
+  // Cassette wheel state
+  const [casSeeking, setCasSeeking] = useState(false);
+  const [casDir, setCasDir] = useState<'REW' | 'FF' | null>(null);
+  const [casShowVol, setCasShowVol] = useState(false);
+  const [casWheelOffset, setCasWheelOffset] = useState(0);
+  const casScrubTimer = useRef<number | null>(null);
+  const casVolTimer = useRef<number | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const top = stack[stack.length - 1];
+
+  useEffect(() => {
+    if (ready) playStartupChord(settings.startupSound);
+  }, [ready, settings.startupSound]);
+
+  useEffect(() => {
+    return window.korda.onUpdateAvailable((info) => {
+      if (info.hasUpdate) setUpdateBanner(info);
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      (window as unknown as { __KORDA_ANDROID__?: { setCanGoBack?: (can: boolean) => void } }).__KORDA_ANDROID__?.setCanGoBack?.(
+        stack.length > 1 || settings.windowMode === 'MINI',
+      );
+    } catch {
+      // ignore
+    }
+  }, [stack.length, settings.windowMode]);
+
+  const push = useCallback((node: ScreenNode) => {
+    setStack((cur) => (cur[cur.length - 1]?.id === node.id ? cur : [...cur.slice(-24), node]));
+  }, []);
+
+  const pop = useCallback(() => {
+    setStack((cur) => (cur.length > 1 ? cur.slice(0, -1) : cur));
+  }, []);
+
+  const setCursor = useCallback((idx: number) => {
+    setStack((cur) => {
+      const next = [...cur];
+      const last = next[next.length - 1];
+      if (last) next[next.length - 1] = { ...last, cursor: Math.max(0, idx) };
+      return next;
+    });
+  }, []);
+
+  const runSearch = async () => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    setSearchLoading(true);
+    try {
+      setSearchResults(await window.korda.catalog.search(q));
+      setCursor(0);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  const openArtist = (artist: KordaArtist) => {
+    setArtistDetail(null);
+    push({ id: 'ARTIST_DETAIL', artist, cursor: 0 });
+    void window.korda.catalog.artist(artist.id).then(setArtistDetail);
+  };
+
+  const openAlbum = (album: KordaAlbum) => {
+    setAlbumDetail(null);
+    push({ id: 'ALBUM_DETAIL', album, cursor: 0 });
+    void window.korda.catalog.album(album.id).then(setAlbumDetail);
+  };
+
+  const startRadarMix = async () => {
+    const tracks = await window.korda.catalog.radarMix();
+    if (tracks.length > 0) {
+      await playTracks(tracks, 0);
+      push({ id: 'NOW_PLAYING', cursor: 0 });
+    }
+  };
+
+  const coverPool: KordaTrack[] = [
+    ...likedTracks,
+    ...localTracks,
+    ...radarShelves.flatMap((s) => s.tracks),
+  ].filter((t, i, arr) => Boolean(t.artworkUrl) && arr.findIndex((x) => x.id === t.id) === i);
+
+  // Build rows dynamically for active list-based screen
+  const buildRows = (): Mp3Row[] => {
+    switch (top.id) {
+      case 'HOME': {
+        return [
+          ...(currentTrack
+            ? [{
+                key: 'np',
+                label: 'Reproduciendo Ahora',
+                sub: `${currentTrack.title} · ${currentTrack.artistDisplay}`,
+                artworkUrl: currentTrack.artworkUrl,
+                chevron: true,
+                onSelect: () => push({ id: 'NOW_PLAYING', cursor: 0 }),
+              }]
+            : []),
+          { key: 'para-ti', label: 'Para Ti', sub: 'Estantes gratis según tus gustos', chevron: true, onSelect: () => push({ id: 'PARA_TI', cursor: 0 }) },
+          { key: 'search', label: 'Buscar Música', sub: 'Artistas, temas y álbumes sin login', chevron: true, onSelect: () => push({ id: 'SEARCH', cursor: 0 }) },
+          { key: 'radar', label: 'Tu Sintonía (Radar)', sub: `${tasteArtists.length} artistas guardados`, chevron: true, onSelect: () => push({ id: 'RADAR', cursor: 0 }) },
+          { key: 'cassette', label: 'Estudio Cassette & VU', sub: 'Carretes analógicos y vúmetros (T)', chevron: true, onSelect: () => push({ id: 'CASSETTE_VU', cursor: 0 }) },
+          { key: 'covers', label: 'Carátulas 3D', sub: `${coverPool.length} portadas`, chevron: true, onSelect: () => push({ id: 'COVER_FLOW', cursor: 0 }) },
+          { key: 'liked', label: 'Me Gusta', trailing: String(likedTracks.length), chevron: true, onSelect: () => push({ id: 'LIKED', cursor: 0 }) },
+          { key: 'playlists', label: 'Playlists', trailing: String(playlists.length), chevron: true, onSelect: () => push({ id: 'PLAYLISTS', cursor: 0 }) },
+          {
+            key: 'radio',
+            label: 'Radio 24/7',
+            sub: '8 canales curados gratis',
+            chevron: true,
+            onSelect: () => {
+              push({ id: 'LIVE_RADIO', cursor: 0 });
+              if (liveStations.length === 0) void window.korda.catalog.liveStations().then(setLiveStations);
+            },
+          },
+          { key: 'local', label: isAndroid ? 'Música en tu Teléfono' : 'Música en tu PC', trailing: String(localTracks.length), chevron: true, onSelect: () => push({ id: 'LOCAL', cursor: 0 }) },
+          { key: 'eq', label: 'Ecualizador 5B', sub: settings.eq.enabled ? settings.eq.preset : 'Bypass', chevron: true, onSelect: () => push({ id: 'EQ', cursor: 0 }) },
+          { key: 'finishes', label: 'Acabados & Chasis', sub: skin.label, chevron: true, onSelect: () => push({ id: 'FINISHES', cursor: 0 }) },
+          { key: 'about', label: 'Acerca de KORDA', sub: `v${appVersion} · MIT`, chevron: true, onSelect: () => push({ id: 'ABOUT', cursor: 0 }) },
+        ];
+      }
+
+      case 'PARA_TI': {
+        const rows: Mp3Row[] = [
+          { key: 'refresh', label: 'Actualizar recomendaciones', onSelect: () => void refreshRadar() },
+        ];
+        radarShelves.forEach((shelf) => {
+          shelf.artists.forEach((ar) => {
+            rows.push({
+              key: `ra:${shelf.id}:${ar.id}`,
+              label: ar.name,
+              sub: shelf.title,
+              artworkUrl: ar.artworkUrl,
+              roundArt: true,
+              chevron: true,
+              onSelect: () => openArtist(ar),
+            });
+          });
+          shelf.tracks.forEach((tr, idx) => {
+            rows.push({
+              key: `rt:${shelf.id}:${tr.id}`,
+              label: tr.title,
+              sub: `${tr.artistDisplay} · ${shelf.title}`,
+              artworkUrl: tr.artworkUrl,
+              trailing: tr.durationMs ? formatMmSs(tr.durationMs) : undefined,
+              onSelect: () => {
+                void playTracks(shelf.tracks, idx);
+                push({ id: 'NOW_PLAYING', cursor: 0 });
+              },
+            });
+          });
+        });
+        return rows;
+      }
+
+      case 'SEARCH': {
+        if (!searchResults) return [];
+        const rows: Mp3Row[] = [];
+        searchResults.tracks.slice(0, 12).forEach((t, idx) => {
+          rows.push({
+            key: `st:${t.id}`,
+            label: t.title,
+            sub: `Tema · ${t.artistDisplay}`,
+            artworkUrl: t.artworkUrl,
+            trailing: t.durationMs ? formatMmSs(t.durationMs) : undefined,
+            onSelect: () => {
+              void playTracks(searchResults.tracks, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            },
+          });
+        });
+        searchResults.artists.slice(0, 6).forEach((a) => {
+          rows.push({
+            key: `sar:${a.id}`,
+            label: a.name,
+            sub: isArtistFollowed(a) ? 'Artista · Siguiendo ✓' : 'Artista',
+            artworkUrl: a.artworkUrl,
+            roundArt: true,
+            chevron: true,
+            onSelect: () => openArtist(a),
+          });
+        });
+        searchResults.albums.slice(0, 6).forEach((alb) => {
+          rows.push({
+            key: `sal:${alb.id}`,
+            label: alb.title,
+            sub: `Álbum · ${alb.artistDisplay}`,
+            artworkUrl: alb.artworkUrl,
+            chevron: true,
+            onSelect: () => openAlbum(alb),
+          });
+        });
+        return rows;
+      }
+
+      case 'RADAR': {
+        const maxScore = Math.max(1, ...tasteArtists.map((a) => a.score));
+        return [
+          {
+            key: 'mix-radar',
+            label: 'Iniciar Mix Radar Infinito',
+            sub: 'Generado con tus gustos sin login',
+            chevron: true,
+            onSelect: () => void startRadarMix(),
+          },
+          ...tasteArtists.map((a, idx) => {
+            const pct = Math.max(10, Math.min(100, Math.round((a.score / maxScore) * 100)));
+            return {
+              key: `td:${a.name}:${idx}`,
+              label: a.name,
+              sub: `${a.followed ? 'Siguiendo ✓ · ' : ''}${a.plays} reprod.`,
+              trailing: `${pct}%`,
+              artworkUrl: a.artworkUrl,
+              roundArt: true,
+              chevron: Boolean(a.id),
+              onSelect: () => {
+                if (a.id) openArtist({ id: a.id, providerKey: a.id.replace(/^online\|/, ''), name: a.name, artworkUrl: a.artworkUrl });
+              },
+            };
+          }),
+        ];
+      }
+
+      case 'LIKED': {
+        return likedTracks.map((t, idx) => ({
+          key: t.id,
+          label: t.title,
+          sub: t.artistDisplay,
+          artworkUrl: t.artworkUrl,
+          trailing: t.durationMs ? formatMmSs(t.durationMs) : undefined,
+          onSelect: () => {
+            void playTracks(likedTracks, idx);
+            push({ id: 'NOW_PLAYING', cursor: 0 });
+          },
+        }));
+      }
+
+      case 'PLAYLISTS': {
+        return playlists.map((pl) => ({
+          key: pl.id,
+          label: pl.title,
+          sub: `${pl.tracks.length} temas`,
+          artworkUrl: pl.artworkUrl,
+          chevron: true,
+          onSelect: () => push({ id: 'PLAYLIST_DETAIL', playlistId: pl.id, title: pl.title, cursor: 0 }),
+        }));
+      }
+
+      case 'PLAYLIST_DETAIL': {
+        const pl = playlists.find((p) => p.id === top.playlistId);
+        if (!pl) return [];
+        return [
+          ...pl.tracks.map((t, idx) => ({
+            key: `${pl.id}:${t.id}`,
+            label: t.title,
+            sub: t.artistDisplay,
+            artworkUrl: t.artworkUrl,
+            onSelect: () => {
+              void playTracks(pl.tracks, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            },
+          })),
+          {
+            key: 'del-pl',
+            label: 'Eliminar playlist',
+            onSelect: () => {
+              void deletePlaylist(pl.id);
+              pop();
+            },
+          },
+        ];
+      }
+
+      case 'LIVE_RADIO': {
+        return liveStations.map((st, idx) => ({
+          key: st.id,
+          label: st.genre ?? st.title,
+          sub: st.title,
+          artworkUrl: st.artworkUrl,
+          trailing: '24/7',
+          onSelect: () => {
+            void playTracks(liveStations, idx);
+            push({ id: 'NOW_PLAYING', cursor: 0 });
+          },
+        }));
+      }
+
+      case 'LOCAL': {
+        return [
+          { key: 'add-dir', label: isAndroid ? '+ Elegir canciones del teléfono…' : '+ Agregar carpeta de música PC…', chevron: true, onSelect: () => void addFolder() },
+          ...folders.map((f) => ({
+            key: `f:${f}`,
+            label: f.split(/[/\\]/).pop() || f,
+            sub: isAndroid ? 'Toca para quitar lista elegida' : 'Clic para quitar carpeta',
+            onSelect: () => void removeFolder(f),
+          })),
+          ...localTracks.map((t, idx) => ({
+            key: t.id,
+            label: t.title,
+            sub: t.artistDisplay,
+            artworkUrl: t.artworkUrl,
+            trailing: t.quality?.codec,
+            onSelect: () => {
+              void playTracks(localTracks, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            },
+          })),
+        ];
+      }
+
+      case 'ARTIST_DETAIL': {
+        if (!artistDetail) return [];
+        const followed = isArtistFollowed(artistDetail.artist);
+        return [
+          {
+            key: 'follow',
+            label: followed ? 'Siguiendo artista ✓' : 'Seguir artista (Tu Sintonía)',
+            sub: followed ? 'Clic para dejar de seguir' : 'Mejora tus recomendaciones gratis',
+            onSelect: () => void toggleFollowArtist(artistDetail.artist),
+          },
+          ...artistDetail.topTracks.map((t, idx) => ({
+            key: `at:${t.id}`,
+            label: t.title,
+            sub: artistDetail.artist.name,
+            artworkUrl: t.artworkUrl,
+            onSelect: () => {
+              void playTracks(artistDetail.topTracks, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            },
+          })),
+          ...artistDetail.albums.map((alb) => ({
+            key: `aa:${alb.id}`,
+            label: alb.title,
+            sub: 'Álbum',
+            artworkUrl: alb.artworkUrl,
+            chevron: true,
+            onSelect: () => openAlbum(alb),
+          })),
+        ];
+      }
+
+      case 'ALBUM_DETAIL': {
+        if (!albumDetail) return [];
+        return albumDetail.tracks.map((t, idx) => ({
+          key: `abt:${t.id}`,
+          label: `${idx + 1}. ${t.title}`,
+          sub: albumDetail.album.artistDisplay,
+          onSelect: () => {
+            void playTracks(albumDetail.tracks, idx);
+            push({ id: 'NOW_PLAYING', cursor: 0 });
+          },
+        }));
+      }
+
+      case 'EQ': {
+        const spOrder: KordaSpatialMode[] = ['OFF', 'STUDIO', 'HALL', 'ORBIT_8D'];
+        return [
+          {
+            key: 'eq-toggle',
+            label: 'Ecualizador DSP 5 Bandas',
+            trailing: settings.eq.enabled ? 'ON' : 'OFF',
+            onSelect: () => void updateEq({ ...settings.eq, enabled: !settings.eq.enabled }),
+          },
+          ...Object.entries(EQ_PRESETS).map(([name, bands]) => ({
+            key: `p:${name}`,
+            label: name,
+            trailing: settings.eq.enabled && settings.eq.preset === name ? '✓' : undefined,
+            onSelect: () => void updateEq({ ...settings.eq, enabled: true, preset: name, bands }),
+          })),
+          {
+            key: 'spatial',
+            label: 'Espacialidad 3D / 8D',
+            trailing: settings.eq.spatial,
+            onSelect: () => {
+              const next = spOrder[(spOrder.indexOf(settings.eq.spatial) + 1) % spOrder.length];
+              void updateEq({ ...settings.eq, spatial: next });
+            },
+          },
+        ];
+      }
+
+      case 'FINISHES': {
+        return [
+          ...SKIN_LIST.map((sk) => ({
+            key: `sk:${sk.id}`,
+            label: sk.label,
+            sub: sk.tagline,
+            trailing: settings.skin === sk.id ? 'Activo ✓' : undefined,
+            onSelect: () => void setSkin(sk.id),
+          })),
+          {
+            key: 'shimmer',
+            label: 'Brillo metálico reactivo al cursor',
+            trailing: settings.shimmer ? 'ON' : 'OFF',
+            onSelect: () => void updateSettings({ shimmer: !settings.shimmer }),
+          },
+          {
+            key: 'click-sound',
+            label: 'Sonido mecánico en rueda',
+            trailing: settings.clickSound ? 'ON' : 'OFF',
+            onSelect: () => void updateSettings({ clickSound: !settings.clickSound }),
+          },
+          {
+            key: 'startup-sound',
+            label: 'Acorde de inicio',
+            trailing: settings.startupSound ? 'ON' : 'OFF',
+            onSelect: () => void updateSettings({ startupSound: !settings.startupSound }),
+          },
+        ];
+      }
+
+      case 'ABOUT': {
+        return [
+          {
+            key: 'replay-boot',
+            label: 'Repetir animación de inicio',
+            sub: 'KORDA Zoom Intro',
+            chevron: true,
+            onSelect: () => {
+              setStack([{ id: 'HOME', cursor: 0 }]);
+              setBootDone(false);
+            },
+          },
+          {
+            key: 'check-upd',
+            label: 'Buscar actualizaciones (GitHub)',
+            sub: updateCheckText ?? `Versión actual v${appVersion}`,
+            chevron: true,
+            onSelect: () => {
+              setUpdateCheckText('Consultando GitHub Releases...');
+              void window.korda.app.checkUpdates().then((info) => {
+                if (info.hasUpdate) {
+                  setUpdateCheckText(`Nueva v${info.latestVersion} disponible`);
+                  void window.korda.app.openExternal(info.downloadUrl || info.releaseUrl);
+                } else {
+                  setUpdateCheckText(`Actualizado (v${info.currentVersion})`);
+                }
+              });
+            },
+          },
+          {
+            key: 'cafecito',
+            label: 'Invitar un Cafecito ☕',
+            sub: 'cafecito.app/kiotogamer03 · Apoya a Fabricio Cocconi',
+            chevron: true,
+            onSelect: () => void window.korda.app.openExternal('https://cafecito.app/kiotogamer03'),
+          },
+          {
+            key: 'github',
+            label: 'Repositorio GitHub (MIT)',
+            sub: 'github.com/Fabricio-Cocconi/korda-music-player',
+            chevron: true,
+            onSelect: () => void window.korda.app.openExternal('https://github.com/Fabricio-Cocconi/korda-music-player'),
+          },
+          {
+            key: 'email',
+            label: 'Contacto por correo',
+            sub: 'fabriciococconidev@gmail.com',
+            onSelect: () => {},
+          },
+        ];
+      }
+
+      default:
+        return [];
+    }
+  };
+
+  const rows = buildRows();
+
+  const triggerNowPlayingAction = (act: 'SHUFFLE' | 'REPEAT' | 'LIKE' | 'CASSETTE' | 'LYRICS' | 'EQ') => {
+    switch (act) {
+      case 'SHUFFLE': toggleShuffle(); break;
+      case 'REPEAT': cycleRepeat(); break;
+      case 'LIKE': if (currentTrack) void toggleLike(currentTrack); break;
+      case 'CASSETTE': push({ id: 'CASSETTE_VU', cursor: 0 }); break;
+      case 'LYRICS': push({ id: 'LYRICS', cursor: 0 }); break;
+      case 'EQ': push({ id: 'EQ', cursor: 0 }); break;
+    }
+  };
+
+  // Master Circular Click Wheel & Keyboard Router
+  const handleWheelAction = useCallback(
+    (act: WheelAction) => {
+      if (act.type === 'PRESS') {
+        if (act.button === 'PLAY_PAUSE') {
+          togglePlayPause();
+          return;
+        }
+        if (act.button === 'NEXT') {
+          void nextTrack();
+          return;
+        }
+        if (act.button === 'PREVIOUS') {
+          void previousTrack();
+          return;
+        }
+        if (act.button === 'MENU') {
+          if (top.id === 'CASSETTE_VU' && casSeeking) {
+            setCasSeeking(false);
+            return;
+          }
+          if (top.id === 'NOW_PLAYING' && npMode !== 'VOL') {
+            setNpMode('VOL');
+            return;
+          }
+          pop();
+          return;
+        }
+        if (act.button === 'CENTER') {
+          if (top.id === 'CASSETTE_VU') {
+            setCasShowVol(false);
+            setCasSeeking((s) => !s);
+            return;
+          }
+          if (top.id === 'NOW_PLAYING') {
+            if (npMode === 'VOL') setNpMode('SCRUB');
+            else if (npMode === 'SCRUB') setNpMode('ACTIONS');
+            else {
+              const actions: Array<'SHUFFLE' | 'REPEAT' | 'LIKE' | 'CASSETTE' | 'LYRICS' | 'EQ'> = [
+                'SHUFFLE', 'REPEAT', 'LIKE', 'CASSETTE', 'LYRICS', 'EQ',
+              ];
+              triggerNowPlayingAction(actions[npActionIdx]);
+            }
+            return;
+          }
+          if (top.id === 'COVER_FLOW') {
+            if (coverPool.length > 0) {
+              const idx = Math.max(0, Math.min(coverPool.length - 1, top.cursor));
+              void playTracks(coverPool, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            }
+            return;
+          }
+          const sel = rows[Math.max(0, Math.min(rows.length - 1, top.cursor))];
+          sel?.onSelect();
+          return;
+        }
+      }
+
+      if (act.type === 'ROTATE') {
+        if (top.id === 'CASSETTE_VU') {
+          if (casSeeking && durationMs > 0) {
+            const stepMs = Math.max(800, durationMs / 160);
+            const mult = act.velocity > 18 ? 2.5 : 1;
+            seekTo(Math.max(0, Math.min(durationMs, positionMs + act.detents * stepMs * mult)));
+            setCasWheelOffset((o) => (o + act.detents * 34) % 360);
+            setCasDir(act.detents > 0 ? 'FF' : 'REW');
+            if (casScrubTimer.current) window.clearTimeout(casScrubTimer.current);
+            casScrubTimer.current = window.setTimeout(() => setCasDir(null), 650);
+          } else {
+            stepVolume(act.detents);
+            setCasShowVol(true);
+            if (casVolTimer.current) window.clearTimeout(casVolTimer.current);
+            casVolTimer.current = window.setTimeout(() => setCasShowVol(false), 1800);
+          }
+          return;
+        }
+
+        if (top.id === 'NOW_PLAYING') {
+          if (npMode === 'VOL') {
+            stepVolume(act.detents);
+            setNpShowVol(true);
+            if (npVolTimer.current) window.clearTimeout(npVolTimer.current);
+            npVolTimer.current = window.setTimeout(() => setNpShowVol(false), 1700);
+          } else if (npMode === 'SCRUB' && durationMs > 0) {
+            const stepMs = Math.max(800, durationMs / 160);
+            seekTo(Math.max(0, Math.min(durationMs, positionMs + act.detents * stepMs)));
+          } else if (npMode === 'ACTIONS') {
+            setNpActionIdx((i) => Math.max(0, Math.min(5, i + Math.sign(act.detents))));
+          }
+          return;
+        }
+
+        if (top.id === 'COVER_FLOW') {
+          const next = Math.max(0, Math.min(Math.max(0, coverPool.length - 1), top.cursor + Math.sign(act.detents)));
+          setCursor(next);
+          return;
+        }
+
+        if (rows.length > 0) {
+          const next = Math.max(0, Math.min(rows.length - 1, top.cursor + Math.sign(act.detents)));
+          setCursor(next);
+        }
+      }
+    },
+    [
+      casSeeking,
+      coverPool,
+      durationMs,
+      nextTrack,
+      npActionIdx,
+      npMode,
+      playTracks,
+      pop,
+      positionMs,
+      previousTrack,
+      push,
+      rows,
+      seekTo,
+      setCursor,
+      stepVolume,
+      togglePlayPause,
+      top,
+    ],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (e.ctrlKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        void setWindowMode(settings.windowMode === 'MINI' ? 'HANDHELD' : 'MINI');
+        return;
+      }
+      if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (!isInput && e.key === '/')) {
+        e.preventDefault();
+        push({ id: 'SEARCH', cursor: 0 });
+        setTimeout(() => searchInputRef.current?.focus(), 60);
+        return;
+      }
+      if (isInput) {
+        if (e.key === 'Escape') (target as HTMLInputElement).blur();
+        return;
+      }
+      if (e.key === 'ArrowUp') { e.preventDefault(); handleWheelAction({ type: 'ROTATE', detents: -1, velocity: 10 }); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); handleWheelAction({ type: 'ROTATE', detents: 1, velocity: 10 }); }
+      else if (e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); handleWheelAction({ type: 'PRESS', button: 'CENTER' }); }
+      else if (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (settings.windowMode === 'MINI' && e.key === 'Escape') {
+          void setWindowMode('HANDHELD');
+        } else {
+          handleWheelAction({ type: 'PRESS', button: 'MENU' });
+        }
+      }
+      else if (e.key === ' ') { e.preventDefault(); togglePlayPause(); }
+      else if (e.key === '[') { e.preventDefault(); void previousTrack(); }
+      else if (e.key === ']') { e.preventDefault(); void nextTrack(); }
+      else if (e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        if (top.id === 'CASSETTE_VU') pop();
+        else push({ id: 'CASSETTE_VU', cursor: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleWheelAction, nextTrack, pop, previousTrack, push, setWindowMode, settings.windowMode, togglePlayPause, top.id]);
+
+  if (!ready) {
+    return (
+      <div style={{ width: '100vw', height: '100vh', background: '#050811', color: '#88a7c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        Iniciando KORDA MP3...
+      </div>
+    );
+  }
+
+  if (settings.windowMode === 'MINI') {
+    return <MiniBarView />;
+  }
+
+  const activeLyricIdx =
+    lyrics?.status === 'SYNCED'
+      ? lyrics.lines.reduce((best, line, idx) => (line.startMs <= positionMs + 150 ? idx : best), 0)
+      : -1;
+
+  return (
+    <Mp3DeviceShell
+      title={screenTitle(top)}
+      canBack={stack.length > 1}
+      onBack={() => handleWheelAction({ type: 'PRESS', button: 'MENU' })}
+      onWheelAction={handleWheelAction}
+      onOpenCassette={() => (top.id === 'CASSETTE_VU' ? pop() : push({ id: 'CASSETTE_VU', cursor: 0 }))}
+      onOpenRadar={() => push({ id: 'RADAR', cursor: 0 })}
+      onOpenNowPlaying={() => push({ id: 'NOW_PLAYING', cursor: 0 })}
+      bootSplash={!bootDone ? <KordaBootSplash skin={skin} onComplete={() => setBootDone(true)} /> : null}
+    >
+      {updateBanner && (
+        <div style={{ padding: '6px 10px', background: `${skin.accent}22`, borderBottom: `1px solid ${skin.accent}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+          <span>Nueva v{updateBanner.latestVersion} disponible</span>
+          <button
+            type="button"
+            onClick={() => void window.korda.app.openExternal(updateBanner.downloadUrl || updateBanner.releaseUrl)}
+            style={{ padding: '2px 8px', borderRadius: 6, border: 'none', background: skin.accent, color: skin.onAccent, fontWeight: 700, cursor: 'pointer' }}
+          >
+            Descargar
+          </button>
+        </div>
+      )}
+
+      {streamError && (
+        <div style={{ padding: '6px 10px', background: `${skin.vuPeak}22`, color: skin.screenInk, fontSize: 11 }}>
+          {streamError}
+        </div>
+      )}
+
+      {top.id === 'NOW_PLAYING' ? (
+        <Mp3NowPlaying
+          wheelMode={npMode}
+          actionCursor={npActionIdx}
+          showVolume={npShowVol}
+          onTriggerAction={triggerNowPlayingAction}
+        />
+      ) : top.id === 'CASSETTE_VU' ? (
+        <CassetteVuScreen
+          seeking={casSeeking}
+          scrubDir={casDir}
+          showVolume={casShowVol}
+          scrubWheelOffset={casWheelOffset}
+          onClose={pop}
+        />
+      ) : top.id === 'COVER_FLOW' ? (
+        <CoverCarouselScreen
+          tracks={coverPool}
+          cursor={top.cursor}
+          skin={skin}
+          onSelectIndex={(idx) => {
+            setCursor(idx);
+            void playTracks(coverPool, idx);
+            push({ id: 'NOW_PLAYING', cursor: 0 });
+          }}
+        />
+      ) : top.id === 'LYRICS' ? (
+        <div className="studio-scroll" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {lyricsLoading && <div style={{ color: skin.screenMuted, fontSize: 13 }}>Buscando letra sincronizada...</div>}
+          {!lyricsLoading && (!lyrics || lyrics.status === 'NOT_FOUND') && (
+            <div style={{ color: skin.screenMuted, fontSize: 13 }}>Sin letra disponible para esta canción.</div>
+          )}
+          {lyrics?.status === 'SYNCED' &&
+            lyrics.lines.map((l, idx) => (
+              <div
+                key={`${l.startMs}-${idx}`}
+                onClick={() => seekTo(l.startMs)}
+                style={{
+                  fontSize: idx === activeLyricIdx ? 16.5 : 13.5,
+                  fontWeight: idx === activeLyricIdx ? 800 : 500,
+                  color: idx === activeLyricIdx ? skin.accent : skin.screenMuted,
+                  cursor: 'pointer',
+                }}
+              >
+                {l.text}
+              </div>
+            ))}
+          {lyrics?.status === 'PLAIN' &&
+            lyrics.lines.map((l, i) => <div key={i} style={{ fontSize: 13.5, color: skin.screenInk }}>{l}</div>)}
+        </div>
+      ) : (
+        <Mp3ListScreen
+          rows={rows}
+          cursor={top.cursor}
+          onCursorChange={setCursor}
+          skin={skin}
+          emptyText={
+            top.id === 'SEARCH'
+              ? searchLoading
+                ? 'Buscando sin cuenta...'
+                : 'Escribe un artista o canción arriba y pulsa Enter'
+              : top.id === 'ARTIST_DETAIL' || top.id === 'ALBUM_DETAIL'
+                ? 'Cargando...'
+                : 'Lista vacía'
+          }
+          headerSlot={
+            top.id === 'SEARCH' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runSearch();
+                }}
+                style={{ display: 'flex', gap: 6, marginBottom: 6 }}
+              >
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar artista, tema o álbum..."
+                  style={{
+                    flex: 1,
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    border: `1px solid ${skin.accent}55`,
+                    background: skin.screenPanel,
+                    color: skin.screenInk,
+                    fontSize: 12.5,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{ padding: '0 12px', borderRadius: 10, border: 'none', background: skin.accent, color: skin.onAccent, fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                >
+                  Ir
+                </button>
+              </form>
+            ) : top.id === 'PLAYLISTS' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (newPlTitle.trim()) {
+                    void createPlaylist(newPlTitle.trim(), currentTrack ? [currentTrack] : []);
+                    setNewPlTitle('');
+                  }
+                }}
+                style={{ display: 'flex', gap: 6, marginBottom: 6 }}
+              >
+                <input
+                  type="text"
+                  value={newPlTitle}
+                  onChange={(e) => setNewPlTitle(e.target.value)}
+                  placeholder="Nueva playlist..."
+                  style={{
+                    flex: 1,
+                    padding: '6px 10px',
+                    borderRadius: 10,
+                    border: `1px solid rgba(255,255,255,0.14)`,
+                    background: skin.screenPanel,
+                    color: skin.screenInk,
+                    fontSize: 12,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{ padding: '0 10px', borderRadius: 10, border: 'none', background: skin.accent, color: skin.onAccent, fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                >
+                  + Crear
+                </button>
+              </form>
+            ) : undefined
+          }
+        />
+      )}
+    </Mp3DeviceShell>
+  );
+};
+
+export function App() {
+  return (
+    <KordaProvider>
+      <Mp3Content />
+    </KordaProvider>
+  );
+}
+
+export default App;

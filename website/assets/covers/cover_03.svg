@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ece9e2"/>
+      <stop offset="100%" stop-color="#17191d" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="orb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff5722"/>
+      <stop offset="100%" stop-color="#17191d"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="#ece9e2"/>
+  <rect width="400" height="400" fill="url(#bg)"/>
+  
+      <rect x="64" y="64" width="136" height="136" rx="18" fill="#ff5722"/>
+      <circle cx="244" cy="144" r="76" fill="#17191d" fill-opacity="0.9"/>
+      <circle cx="244" cy="144" r="24" fill="#ece9e2"/>
+      <line x1="64" y1="252" x2="336" y2="252" stroke="#17191d" stroke-width="5"/>
+      <circle cx="96" cy="252" r="10" fill="#ff5722"/>
+    
+  <text x="28" y="344" fill="#17191d" font-family="sans-serif" font-weight="800" font-size="22">Dieter Form</text>
+  <text x="28" y="370" fill="#17191d" fill-opacity="0.68" font-family="monospace" font-size="13">KORDA // TAPE 03</text>
+</svg>

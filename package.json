@@ -1,0 +1,46 @@
+{
+  "name": "korda-music-player",
+  "version": "1.0.0",
+  "description": "Reproductor de música para Windows y Android con interfaz MP3 clásica, pletina cassette y ecualizador de 5 bandas",
+  "license": "MIT",
+  "author": "Fabricio Cocconi",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Fabricio-Cocconi/korda-music-player.git"
+  },
+  "type": "module",
+  "main": "dist-electron/main.mjs",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:renderer": "vite build",
+    "build": "npm run build:renderer && npm run build:electron",
+    "icon": "node scripts/generate-icon.mjs",
+    "dist:win": "node scripts/generate-icon.mjs && npm run build && node scripts/package-win.mjs && powershell -ExecutionPolicy Bypass -File scripts/create-shortcuts.ps1",
+    "dist:android": "node scripts/build-android.mjs",
+    "start": "npm run build && electron .",
+    "smoke": "npm run build && cross-env KORDA_SMOKE=1 electron .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.18",
+    "lucide-react": "^0.468.0",
+    "music-metadata": "^10.7.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^34.3.0",
+    "esbuild": "^0.24.2",
+    "rcedit": "^5.0.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6",
+    "wait-on": "^8.0.1"
+  }
+}

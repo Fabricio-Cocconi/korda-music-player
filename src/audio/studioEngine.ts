@@ -1,0 +1,308 @@
+import Hls from 'hls.js';
+import type { KordaEqConfig } from '../../shared/kordaTypes';
+
+export interface MeterFrame {
+  left: number;
+  right: number;
+  low: number;
+  mid: number;
+  high: number;
+  bins: number[]; // 24 normalized bars 0..1
+}
+
+export function computeEqHeadroomGain(bands: number[], enabled: boolean): number {
+  if (!enabled) return 1;
+  const maxBoost = Math.max(0, ...bands);
+  return maxBoost > 0 ? Math.pow(10, -maxBoost / 20) : 1;
+}
+
+const BAND_FREQS = [60, 230, 910, 3600, 14000];
+
+export class KordaStudioEngine {
+  private ctx: AudioContext | null = null;
+  private decks: Array<{ audio: HTMLAudioElement; gain: GainNode; hls: Hls | null }> | null = null;
+  private activeDeck = 0;
+  private eqInput: GainNode | null = null;
+  private filters: BiquadFilterNode[] = [];
+  private splitter: ChannelSplitterNode | null = null;
+  private analyserMain: AnalyserNode | null = null;
+  private analyserL: AnalyserNode | null = null;
+  private analyserR: AnalyserNode | null = null;
+  private masterGain: GainNode | null = null;
+  private dryGain: GainNode | null = null;
+  private wetGain: GainNode | null = null;
+  private panner: StereoPannerNode | null = null;
+  private orbitTimer: number | null = null;
+  private orbitPhase = 0;
+  private volumeValue = 0.85;
+  private freqData = new Uint8Array(64);
+  private waveL = new Float32Array(256);
+  private waveR = new Float32Array(256);
+
+  private onEndedCb?: () => void;
+  private onTimeCb?: (posMs: number, durMs: number) => void;
+  private onPlayStateCb?: (playing: boolean) => void;
+
+  setCallbacks(cbs: {
+    onEnded?: () => void;
+    onTime?: (posMs: number, durMs: number) => void;
+    onPlayState?: (playing: boolean) => void;
+  }): void {
+    this.onEndedCb = cbs.onEnded;
+    this.onTimeCb = cbs.onTime;
+    this.onPlayStateCb = cbs.onPlayState;
+  }
+
+  private ensureGraph(eq: KordaEqConfig): void {
+    if (this.ctx) return;
+    const ctx = new AudioContext();
+    this.ctx = ctx;
+
+    const eqInput = ctx.createGain();
+    this.eqInput = eqInput;
+
+    const filters = BAND_FREQS.map((freq, idx) => {
+      const f = ctx.createBiquadFilter();
+      f.type = idx === 0 ? 'lowshelf' : idx === BAND_FREQS.length - 1 ? 'highshelf' : 'peaking';
+      f.frequency.value = freq;
+      f.Q.value = 1.0;
+      return f;
+    });
+    this.filters = filters;
+
+    for (let i = 0; i < filters.length; i++) {
+      if (i === 0) eqInput.connect(filters[0]);
+      else filters[i - 1].connect(filters[i]);
+    }
+    const postEq = filters[filters.length - 1];
+
+    const dryGain = ctx.createGain();
+    const wetGain = ctx.createGain();
+    const convolver = ctx.createConvolver();
+    convolver.buffer = this.buildHallImpulse(ctx);
+    const panner = ctx.createStereoPanner();
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = this.volumeValue;
+
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1.5;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.12;
+
+    const analyserMain = ctx.createAnalyser();
+    analyserMain.fftSize = 128;
+    analyserMain.smoothingTimeConstant = 0.72;
+    this.freqData = new Uint8Array(analyserMain.frequencyBinCount);
+
+    const splitter = ctx.createChannelSplitter(2);
+    const analyserL = ctx.createAnalyser();
+    const analyserR = ctx.createAnalyser();
+    analyserL.fftSize = 256;
+    analyserR.fftSize = 256;
+
+    postEq.connect(dryGain);
+    postEq.connect(convolver);
+    convolver.connect(wetGain);
+    dryGain.connect(panner);
+    wetGain.connect(panner);
+    panner.connect(masterGain);
+    masterGain.connect(limiter);
+    limiter.connect(analyserMain);
+    limiter.connect(splitter);
+    splitter.connect(analyserL, 0);
+    splitter.connect(analyserR, 1);
+    analyserMain.connect(ctx.destination);
+
+    this.dryGain = dryGain;
+    this.wetGain = wetGain;
+    this.panner = panner;
+    this.masterGain = masterGain;
+    this.analyserMain = analyserMain;
+    this.splitter = splitter;
+    this.analyserL = analyserL;
+    this.analyserR = analyserR;
+
+    const makeDeck = (idx: number) => {
+      const audio = new Audio();
+      audio.crossOrigin = 'anonymous';
+      audio.preload = 'auto';
+      const src = ctx.createMediaElementSource(audio);
+      const gain = ctx.createGain();
+      src.connect(gain);
+      gain.connect(eqInput);
+
+      audio.addEventListener('timeupdate', () => {
+        if (this.activeDeck === idx) {
+          this.onTimeCb?.((audio.currentTime || 0) * 1000, Number.isFinite(audio.duration) ? audio.duration * 1000 : 0);
+        }
+      });
+      audio.addEventListener('ended', () => {
+        if (this.activeDeck === idx) this.onEndedCb?.();
+      });
+      audio.addEventListener('play', () => {
+        if (this.activeDeck === idx) this.onPlayStateCb?.(true);
+      });
+      audio.addEventListener('pause', () => {
+        if (this.activeDeck === idx) this.onPlayStateCb?.(false);
+      });
+      return { audio, gain, hls: null };
+    };
+
+    this.decks = [makeDeck(0), makeDeck(1)];
+    this.applyEq(eq);
+  }
+
+  private buildHallImpulse(ctx: AudioContext): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * 1.15);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.24)) * 0.14;
+      }
+    }
+    return buf;
+  }
+
+  applyEq(eq: KordaEqConfig): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.eqInput) {
+      this.eqInput.gain.setTargetAtTime(computeEqHeadroomGain(eq.bands, eq.enabled), now, 0.015);
+    }
+    this.filters.forEach((f, i) => {
+      f.gain.setTargetAtTime(eq.enabled ? eq.bands[i] ?? 0 : 0, now, 0.015);
+    });
+    if (this.dryGain && this.wetGain && this.panner) {
+      if (this.orbitTimer !== null) {
+        window.clearInterval(this.orbitTimer);
+        this.orbitTimer = null;
+      }
+      this.panner.pan.setTargetAtTime(0, now, 0.02);
+      if (eq.spatial === 'STUDIO') {
+        this.dryGain.gain.setTargetAtTime(0.92, now, 0.02);
+        this.wetGain.gain.setTargetAtTime(0.14, now, 0.02);
+      } else if (eq.spatial === 'HALL') {
+        this.dryGain.gain.setTargetAtTime(0.82, now, 0.02);
+        this.wetGain.gain.setTargetAtTime(0.32, now, 0.02);
+      } else if (eq.spatial === 'ORBIT_8D') {
+        this.dryGain.gain.setTargetAtTime(0.88, now, 0.02);
+        this.wetGain.gain.setTargetAtTime(0.22, now, 0.02);
+        this.orbitTimer = window.setInterval(() => {
+          this.orbitPhase += 0.055;
+          if (this.panner) this.panner.pan.value = Math.sin(this.orbitPhase) * 0.72;
+        }, 60);
+      } else {
+        this.dryGain.gain.setTargetAtTime(1, now, 0.02);
+        this.wetGain.gain.setTargetAtTime(0, now, 0.02);
+      }
+    }
+  }
+
+  setVolume(level: number): void {
+    this.volumeValue = Math.max(0, Math.min(1, level));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.volumeValue, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  async playUrl(url: string, eq: KordaEqConfig, isLive = false, crossfadeSec = 0): Promise<void> {
+    this.ensureGraph(eq);
+    if (this.ctx?.state === 'suspended') await this.ctx.resume();
+
+    const decks = this.decks!;
+    const prevIdx = this.activeDeck;
+    const nextIdx = crossfadeSec > 0 ? 1 - prevIdx : prevIdx;
+    const prev = decks[prevIdx];
+    const next = decks[nextIdx];
+
+    if (next.hls) {
+      next.hls.destroy();
+      next.hls = null;
+    }
+
+    if (crossfadeSec > 0 && nextIdx !== prevIdx && !prev.audio.paused) {
+      const now = this.ctx!.currentTime;
+      prev.gain.gain.setValueAtTime(prev.gain.gain.value, now);
+      prev.gain.gain.linearRampToValueAtTime(0, now + crossfadeSec);
+      const old = prev.audio;
+      window.setTimeout(() => {
+        if (this.activeDeck !== prevIdx) {
+          old.pause();
+          old.removeAttribute('src');
+        }
+      }, crossfadeSec * 1000 + 100);
+      next.gain.gain.setValueAtTime(0.01, now);
+      next.gain.gain.linearRampToValueAtTime(1, now + crossfadeSec);
+    } else {
+      prev.audio.pause();
+      next.gain.gain.value = 1;
+    }
+
+    this.activeDeck = nextIdx;
+    if (isLive && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      next.hls = hls;
+      hls.loadSource(url);
+      hls.attachMedia(next.audio);
+    } else {
+      next.audio.src = url;
+    }
+    await next.audio.play();
+  }
+
+  async play(eq: KordaEqConfig): Promise<void> {
+    this.ensureGraph(eq);
+    if (this.ctx?.state === 'suspended') await this.ctx.resume();
+    await this.decks![this.activeDeck].audio.play();
+  }
+
+  pause(): void {
+    this.decks?.[this.activeDeck].audio.pause();
+  }
+
+  seekTo(ms: number): void {
+    const audio = this.decks?.[this.activeDeck].audio;
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = Math.max(0, Math.min(audio.duration, ms / 1000));
+    }
+  }
+
+  getMeterFrame(): MeterFrame {
+    const emptyBins = Array.from({ length: 24 }, () => 0);
+    if (!this.analyserMain || !this.analyserL || !this.analyserR || !this.decks || this.decks[this.activeDeck].audio.paused) {
+      return { left: 0, right: 0, low: 0, mid: 0, high: 0, bins: emptyBins };
+    }
+
+    this.analyserMain.getByteFrequencyData(this.freqData);
+    this.analyserL.getFloatTimeDomainData(this.waveL);
+    this.analyserR.getFloatTimeDomainData(this.waveR);
+
+    const rms = (arr: Float32Array) => {
+      let sum = 0;
+      for (let i = 0; i < arr.length; i++) sum += arr[i] * arr[i];
+      return Math.min(1, Math.sqrt(sum / Math.max(1, arr.length)) * 3.1);
+    };
+
+    const left = rms(this.waveL);
+    const right = rms(this.waveR);
+    const bins = Array.from({ length: 24 }, (_, idx) => {
+      const start = Math.floor((idx / 24) * 32);
+      const end = Math.max(start + 1, Math.floor(((idx + 1) / 24) * 32));
+      let s = 0;
+      for (let k = start; k < end; k++) s += this.freqData[k] ?? 0;
+      return Math.min(1, s / Math.max(1, end - start) / 235);
+    });
+
+    const avg = (a: number, b: number) => {
+      let s = 0;
+      for (let i = a; i < b; i++) s += bins[i] ?? 0;
+      return s / Math.max(1, b - a);
+    };
+    return { left, right, low: avg(0, 6), mid: avg(6, 15), high: avg(15, 24), bins };
+  }
+}
+
+export const studioEngine = new KordaStudioEngine();

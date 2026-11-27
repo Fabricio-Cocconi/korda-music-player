@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#290710"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="orb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="#290710"/>
+  <rect width="400" height="400" fill="url(#bg)"/>
+  
+      <rect x="52" y="100" width="296" height="168" rx="22" fill="#f59e0b" fill-opacity="0.16" stroke="#fb7185" stroke-width="3"/>
+      <circle cx="135" cy="184" r="46" fill="#290710" stroke="#fb7185" stroke-width="4"/>
+      <circle cx="265" cy="184" r="46" fill="#290710" stroke="#f59e0b" stroke-width="4"/>
+      <circle cx="135" cy="184" r="14" fill="#fb7185"/>
+      <circle cx="265" cy="184" r="14" fill="#f59e0b"/>
+      <line x1="135" y1="138" x2="265" y2="138" stroke="#fb7185" stroke-width="2" stroke-opacity="0.6"/>
+    
+  <text x="28" y="344" fill="#f4f7ff" font-family="sans-serif" font-weight="800" font-size="22">Crimson Groove</text>
+  <text x="28" y="370" fill="#f4f7ff" fill-opacity="0.68" font-family="monospace" font-size="13">KORDA // TAPE 09</text>
+</svg>
