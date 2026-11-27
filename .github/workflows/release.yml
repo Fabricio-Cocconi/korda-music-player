@@ -1,9 +1,6 @@
 name: Release Korda (Windows & Android)
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
