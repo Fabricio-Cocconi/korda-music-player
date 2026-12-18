@@ -54,7 +54,7 @@ fs.writeFileSync(
   JSON.stringify(
     {
       name: 'korda-music-player',
-      version: '1.2.2',
+      version: '1.2.3',
       type: 'module',
       main: 'dist-electron/main.mjs',
     },
@@ -66,8 +66,8 @@ fs.writeFileSync(
 
 await rcedit(exePath, {
   icon: iconIco,
-  'file-version': '1.2.2',
-  'product-version': '1.2.2',
+  'file-version': '1.2.3',
+  'product-version': '1.2.3',
   'version-string': {
     ProductName: 'Korda Music Player',
     FileDescription: 'Korda Music Player',

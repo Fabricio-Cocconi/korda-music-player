@@ -117,15 +117,15 @@ class KordaLocalServer(private val context: Context) {
                     path == "/api/register-local" && method == "POST" -> handleRegisterLocal(headers, reqBody, output)
                     path.startsWith("/stream/remote/") -> {
                         sock.soTimeout = 0
-                        handleRemoteStream(path.removePrefix("/stream/remote/"), headers, output)
+                        handleRemoteStream(method, path.removePrefix("/stream/remote/"), headers, output)
                     }
                     path.startsWith("/stream/demo/") -> {
                         sock.soTimeout = 0
-                        handleDemoStream(path.removePrefix("/stream/demo/"), headers, output)
+                        handleDemoStream(method, path.removePrefix("/stream/demo/"), headers, output)
                     }
                     path.startsWith("/stream/local/") -> {
                         sock.soTimeout = 0
-                        handleLocalStream(path.removePrefix("/stream/local/"), headers, output)
+                        handleLocalStream(method, path.removePrefix("/stream/local/"), headers, output)
                     }
                     else -> serveStatic(path, output)
                 }
@@ -255,19 +255,35 @@ class KordaLocalServer(private val context: Context) {
         writeSimpleResponse(output, 200, "application/json", """{"ok":true}""".toByteArray())
     }
 
-    private fun handleRemoteStream(rawKey: String, headers: Map<String, String>, output: OutputStream) {
+    private fun reasonPhrase(status: Int): String = when (status) {
+        200 -> "OK"
+        204 -> "No Content"
+        206 -> "Partial Content"
+        400 -> "Bad Request"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        410 -> "Gone"
+        416 -> "Range Not Satisfiable"
+        502 -> "Bad Gateway"
+        else -> if (status in 200..299) "OK" else "Error"
+    }
+
+    private fun handleRemoteStream(method: String, rawKey: String, headers: Map<String, String>, output: OutputStream) {
         val videoId = URLDecoder.decode(rawKey, "UTF-8")
         val entry = remoteStreams[videoId]
         if (entry == null) {
             writeSimpleResponse(output, 404, "text/plain", "Not found".toByteArray())
             return
         }
+        val isHead = method == "HEAD"
         val conn = (URL(entry.url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+            requestMethod = if (isHead) "HEAD" else "GET"
             connectTimeout = 9000
             readTimeout = 30000
             instanceFollowRedirects = true
+            useCaches = false
             setRequestProperty("User-Agent", entry.userAgent)
+            setRequestProperty("Accept-Encoding", "identity")
             headers["range"]?.let { setRequestProperty("Range", it) }
         }
         try {
@@ -277,18 +293,23 @@ class KordaLocalServer(private val context: Context) {
             val contentLength = conn.getHeaderField("Content-Length")
 
             val sb = StringBuilder()
-            sb.append("HTTP/1.1 ").append(status).append(if (status == 206) " Partial Content" else " OK").append("\r\n")
+            sb.append("HTTP/1.1 ").append(status).append(" ").append(reasonPhrase(status)).append("\r\n")
             sb.append("Content-Type: ").append(contentType).append("\r\n")
             sb.append("Accept-Ranges: bytes\r\n")
             sb.append("Cache-Control: no-store\r\n")
             sb.append("Access-Control-Allow-Origin: *\r\n")
+            sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
+            sb.append("Access-Control-Allow-Headers: Range, Content-Type, X-Korda-Token\r\n")
+            sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
             if (contentRange != null) sb.append("Content-Range: ").append(contentRange).append("\r\n")
             if (contentLength != null) sb.append("Content-Length: ").append(contentLength).append("\r\n")
             sb.append("Connection: close\r\n\r\n")
             output.write(sb.toString().toByteArray(Charsets.US_ASCII))
 
-            val stream = if (status in 200..399) conn.inputStream else conn.errorStream
-            if (stream != null) copyStream(stream, output, -1L)
+            if (!isHead) {
+                val stream = if (status in 200..399) conn.inputStream else conn.errorStream
+                if (stream != null) copyStream(stream, output, -1L)
+            }
             output.flush()
         } catch (_: IOException) {
         } finally {
@@ -296,7 +317,7 @@ class KordaLocalServer(private val context: Context) {
         }
     }
 
-    private fun handleDemoStream(rawKey: String, headers: Map<String, String>, output: OutputStream) {
+    private fun handleDemoStream(method: String, rawKey: String, headers: Map<String, String>, output: OutputStream) {
         val key = URLDecoder.decode(rawKey, "UTF-8")
         val freqs = when (key) {
             "korda-tape-01" -> doubleArrayOf(130.81, 196.0, 246.94, 329.63)
@@ -313,16 +334,17 @@ class KordaLocalServer(private val context: Context) {
         if (!wavFile.exists()) {
             writeDemoWav(wavFile, freqs)
         }
-        serveFileWithRange(wavFile, "audio/wav", headers, output)
+        serveFileWithRange(method, wavFile, "audio/wav", headers, output)
     }
 
-    private fun handleLocalStream(rawKey: String, headers: Map<String, String>, output: OutputStream) {
+    private fun handleLocalStream(method: String, rawKey: String, headers: Map<String, String>, output: OutputStream) {
         val key = URLDecoder.decode(rawKey, "UTF-8")
         val uri = localUris[key]
         if (uri == null) {
             writeSimpleResponse(output, 404, "text/plain", "Local track missing".toByteArray())
             return
         }
+        val isHead = method == "HEAD"
         val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
         context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
             val total = afd.length
@@ -333,23 +355,28 @@ class KordaLocalServer(private val context: Context) {
                     val start = spec.getOrNull(0)?.toLongOrNull() ?: 0L
                     val end = spec.getOrNull(1)?.toLongOrNull()?.let { min(total - 1, it) } ?: (total - 1)
                     val length = max(0L, end - start + 1)
-                    if (start > 0) skipFully(ins, start)
-                    val hdr = "HTTP/1.1 206 Partial Content\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $length\r\nConnection: close\r\n\r\n"
+                    val hdr = "HTTP/1.1 206 Partial Content\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $length\r\nConnection: close\r\n\r\n"
                     output.write(hdr.toByteArray(Charsets.US_ASCII))
-                    copyStream(ins, output, length)
+                    if (!isHead) {
+                        if (start > 0) skipFully(ins, start)
+                        copyStream(ins, output, length)
+                    }
                 } else {
                     val lenHdr = if (total > 0) "Content-Length: $total\r\n" else ""
-                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\n${lenHdr}Connection: close\r\n\r\n"
+                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n${lenHdr}Connection: close\r\n\r\n"
                     output.write(hdr.toByteArray(Charsets.US_ASCII))
-                    copyStream(ins, output, total)
+                    if (!isHead) {
+                        copyStream(ins, output, total)
+                    }
                 }
                 output.flush()
             }
         } ?: writeSimpleResponse(output, 404, "text/plain", "Cannot open uri".toByteArray())
     }
 
-    private fun serveFileWithRange(file: File, mime: String, headers: Map<String, String>, output: OutputStream) {
+    private fun serveFileWithRange(method: String, file: File, mime: String, headers: Map<String, String>, output: OutputStream) {
         val total = file.length()
+        val isHead = method == "HEAD"
         val rangeHeader = headers["range"]
         FileInputStream(file).use { fis ->
             if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
@@ -357,14 +384,18 @@ class KordaLocalServer(private val context: Context) {
                 val start = spec.getOrNull(0)?.toLongOrNull() ?: 0L
                 val end = spec.getOrNull(1)?.toLongOrNull()?.let { min(total - 1, it) } ?: (total - 1)
                 val length = max(0L, end - start + 1)
-                if (start > 0) skipFully(fis, start)
-                val hdr = "HTTP/1.1 206 Partial Content\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $length\r\nConnection: close\r\n\r\n"
+                val hdr = "HTTP/1.1 206 Partial Content\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\nContent-Range: bytes $start-$end/$total\r\nContent-Length: $length\r\nConnection: close\r\n\r\n"
                 output.write(hdr.toByteArray(Charsets.US_ASCII))
-                copyStream(fis, output, length)
+                if (!isHead) {
+                    if (start > 0) skipFully(fis, start)
+                    copyStream(fis, output, length)
+                }
             } else {
-                val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: $total\r\nConnection: close\r\n\r\n"
+                val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\nContent-Length: $total\r\nConnection: close\r\n\r\n"
                 output.write(hdr.toByteArray(Charsets.US_ASCII))
-                copyStream(fis, output, total)
+                if (!isHead) {
+                    copyStream(fis, output, total)
+                }
             }
             output.flush()
         }
@@ -398,14 +429,8 @@ class KordaLocalServer(private val context: Context) {
     }
 
     private fun writeSimpleResponse(output: OutputStream, status: Int, contentType: String, body: ByteArray) {
-        val msg = when (status) {
-            204 -> "No Content"
-            400 -> "Bad Request"
-            403 -> "Forbidden"
-            404 -> "Not Found"
-            else -> "OK"
-        }
-        val hdr = "HTTP/1.1 $status $msg\r\nContent-Type: $contentType\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Korda-Token, Range\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        val msg = reasonPhrase(status)
+        val hdr = "HTTP/1.1 $status $msg\r\nContent-Type: $contentType\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Korda-Token, Range\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
         output.write(hdr.toByteArray(Charsets.US_ASCII))
         if (body.isNotEmpty()) output.write(body)
         output.flush()

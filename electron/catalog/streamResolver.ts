@@ -71,21 +71,56 @@ function codecFromMime(mimeType: string): KordaCodec {
   return 'UNKNOWN';
 }
 
+export interface AudioFormatCandidate {
+  itag?: number;
+  url?: string;
+  signatureCipher?: string;
+  mimeType?: string;
+  bitrate?: number;
+  audioSampleRate?: string;
+  approxDurationMs?: string;
+}
+
+export function orderAudioFormats(rawAudio: AudioFormatCandidate[], preferAac = false): AudioFormatCandidate[] {
+  const opusFormats = rawAudio
+    .filter((f) => (f.mimeType ?? '').toLowerCase().includes('opus'))
+    .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
+    .slice(0, 2);
+  const mp4AudioFormats = rawAudio
+    .filter((f) => {
+      const m = (f.mimeType ?? '').toLowerCase();
+      return m.includes('mp4') || m.includes('aac') || m.includes('mp4a');
+    })
+    .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
+    .slice(0, 2);
+  const otherAudioFormats = rawAudio
+    .filter((f) => !opusFormats.includes(f) && !mp4AudioFormats.includes(f))
+    .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+
+  return (preferAac ? [...mp4AudioFormats, ...opusFormats, ...otherAudioFormats] : [...opusFormats, ...mp4AudioFormats, ...otherAudioFormats]).slice(0, 5);
+}
+
 export class StreamResolver {
   private visitorDataByClient = new Map<string, { value: string; fetchedAt: number }>();
-  private cache = new Map<string, { stream: ResolvedAudioStream; until: number }>();
+  private cache = new Map<string, { stream: ResolvedAudioStream; until: number; preferAac: boolean }>();
   private readonly cipherSolver: CipherSolverLike;
   private readonly httpFetch: typeof fetch;
+  private readonly defaultPreferAac: boolean;
 
-  constructor(cipherSolver: CipherSolverLike, httpFetch: typeof fetch = globalThis.fetch) {
+  constructor(
+    cipherSolver: CipherSolverLike,
+    httpFetch: typeof fetch = globalThis.fetch,
+    opts?: { preferAac?: boolean },
+  ) {
     this.cipherSolver = cipherSolver;
     this.httpFetch = httpFetch;
+    this.defaultPreferAac = Boolean(opts?.preferAac);
   }
 
-  getCached(videoId: string): ResolvedAudioStream | undefined {
+  getCached(videoId: string, preferAac = this.defaultPreferAac): ResolvedAudioStream | undefined {
     const hit = this.cache.get(videoId);
-    if (hit && Date.now() < hit.until) return hit.stream;
-    if (hit) this.cache.delete(videoId);
+    if (hit && Date.now() < hit.until && hit.preferAac === preferAac) return hit.stream;
+    if (hit && Date.now() >= hit.until) this.cache.delete(videoId);
     return undefined;
   }
 
@@ -93,20 +128,21 @@ export class StreamResolver {
     this.cache.delete(videoId);
   }
 
-  async resolve(videoId: string, opts?: { forceRefresh?: boolean }): Promise<ResolvedAudioStream | null> {
+  async resolve(videoId: string, opts?: { forceRefresh?: boolean; preferAac?: boolean }): Promise<ResolvedAudioStream | null> {
+    const preferAac = opts?.preferAac ?? this.defaultPreferAac;
     if (opts?.forceRefresh) {
       this.forget(videoId);
     } else {
-      const cached = this.getCached(videoId);
+      const cached = this.getCached(videoId, preferAac);
       if (cached) return cached;
     }
 
     for (const profile of CLIENT_PROFILES) {
-      const candidate = await this.tryProfile(profile, videoId);
+      const candidate = await this.tryProfile(profile, videoId, preferAac);
       if (candidate) {
         const maxCacheUntil = Date.now() + 5 * 60_000;
         const until = candidate.expiresAtMs ? Math.min(maxCacheUntil, candidate.expiresAtMs - 60_000) : maxCacheUntil;
-        this.cache.set(videoId, { stream: candidate, until });
+        this.cache.set(videoId, { stream: candidate, until, preferAac });
         if (this.cache.size > 64) {
           const oldest = this.cache.keys().next().value;
           if (oldest) this.cache.delete(oldest);
@@ -159,7 +195,7 @@ export class StreamResolver {
     return hit?.value;
   }
 
-  private async tryProfile(profile: ClientProfile, videoId: string): Promise<ResolvedAudioStream | null> {
+  private async tryProfile(profile: ClientProfile, videoId: string, preferAac: boolean): Promise<ResolvedAudioStream | null> {
     const desc = profile.needsCipher ? await this.cipherSolver.getPlayerDescriptor() : null;
     if (profile.needsCipher && !desc) return null;
 
@@ -225,22 +261,7 @@ export class StreamResolver {
       if (json.playabilityStatus?.status !== 'OK') return null;
       const adaptive = json.streamingData?.adaptiveFormats ?? [];
       const rawAudio = adaptive.filter((f) => (f.mimeType ?? '').startsWith('audio/') && (f.url || f.signatureCipher));
-      const opusFormats = rawAudio
-        .filter((f) => (f.mimeType ?? '').toLowerCase().includes('opus'))
-        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
-        .slice(0, 2);
-      const mp4AudioFormats = rawAudio
-        .filter((f) => {
-          const m = (f.mimeType ?? '').toLowerCase();
-          return m.includes('mp4') || m.includes('aac') || m.includes('mp4a');
-        })
-        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
-        .slice(0, 2);
-      const otherAudioFormats = rawAudio
-        .filter((f) => !opusFormats.includes(f) && !mp4AudioFormats.includes(f))
-        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-
-      let audioFormats = [...opusFormats, ...mp4AudioFormats, ...otherAudioFormats].slice(0, 5);
+      let audioFormats = orderAudioFormats(rawAudio, preferAac);
       if (audioFormats.length === 0) {
         audioFormats = (json.streamingData?.formats ?? [])
           .filter((f) => {
@@ -366,7 +387,7 @@ export async function resolveTrackStreamWithFallback(
   track: KordaTrack,
   resolver: StreamResolver,
   catalog: { search(q: string): Promise<{ tracks: KordaTrack[] }> },
-  opts?: { forceRefresh?: boolean },
+  opts?: { forceRefresh?: boolean; preferAac?: boolean },
 ): Promise<{ stream: ResolvedAudioStream; resolvedVideoId: string } | null> {
   const direct = await resolver.resolve(track.providerKey, opts);
   if (direct) return { stream: direct, resolvedVideoId: track.providerKey };
@@ -397,7 +418,7 @@ export async function resolveTrackStreamWithFallback(
 
   candidates.sort((a, b) => scoreCandidateMatch(track, b) - scoreCandidateMatch(track, a));
   for (const cand of candidates.slice(0, 4)) {
-    const stream = await resolver.resolve(cand.providerKey);
+    const stream = await resolver.resolve(cand.providerKey, opts?.preferAac !== undefined ? { preferAac: opts.preferAac } : undefined);
     if (stream) {
       return { stream, resolvedVideoId: cand.providerKey };
     }

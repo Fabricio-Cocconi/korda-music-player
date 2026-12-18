@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { AudioProxyServer } from '../electron/audioProxy';
 import { CipherSolver } from '../electron/catalog/cipherSolver';
 import { MusicCatalogClient } from '../electron/catalog/musicCatalog';
-import { resolveTrackStreamWithFallback, StreamResolver } from '../electron/catalog/streamResolver';
+import { orderAudioFormats, resolveTrackStreamWithFallback, StreamResolver } from '../electron/catalog/streamResolver';
 import { parseLrcLines } from '../electron/lyricsClient';
 import { KordaStore } from '../electron/storage/kordaStore';
 import { checkForUpdates, isNewerVersion } from '../electron/updater';
@@ -282,5 +282,19 @@ describe('KORDA Core, DSP & Persistence', () => {
     expect(hit).not.toBeNull();
     expect(hit?.resolvedVideoId).toBe('alt-ok');
     expect(hit?.stream.mimeType).toBe('audio/mp4');
+  });
+
+  it('orders audio/mp4 (AAC) first when preferAac is enabled for Android compatibility', () => {
+    const sample = [
+      { itag: 251, mimeType: 'audio/webm; codecs="opus"', bitrate: 160000, url: 'https://example.com/opus' },
+      { itag: 140, mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 128000, url: 'https://example.com/aac' },
+    ];
+    const androidOrder = orderAudioFormats(sample, true);
+    expect(androidOrder[0].itag).toBe(140);
+    expect(androidOrder[1].itag).toBe(251);
+
+    const desktopOrder = orderAudioFormats(sample, false);
+    expect(desktopOrder[0].itag).toBe(251);
+    expect(desktopOrder[1].itag).toBe(140);
   });
 });

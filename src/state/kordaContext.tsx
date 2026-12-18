@@ -108,10 +108,19 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const nextTrackRef = useRef<(fromEnded?: boolean) => Promise<void>>(async () => {});
   const handleEngineErrorRef = useRef<(reason: string) => void>(() => {});
 
+  const isAndroidHost =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__);
+
   const loadTrackByIndex = useCallback(
-    async (list: KordaTrack[], idx: number, opts?: { autoAdvanceOnFail?: boolean; forceRefresh?: boolean }) => {
+    async (
+      list: KordaTrack[],
+      idx: number,
+      opts?: { autoAdvanceOnFail?: boolean; forceRefresh?: boolean; preferAac?: boolean },
+    ) => {
       const tr = list[idx];
       if (!tr) return;
+      studioEngine.unlockFromGesture(stateRef.current.settings.eq);
       const seq = ++loadSeqRef.current;
 
       stateRef.current = { ...stateRef.current, queue: list, queueIndex: idx };
@@ -144,16 +153,24 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       let resolved: { ok: boolean; proxyUrl?: string; errorMessage?: string };
       try {
-        resolved = await window.korda.catalog.resolveStream(tr, opts?.forceRefresh ? { forceRefresh: true } : undefined);
+        const resolveOpts =
+          opts?.forceRefresh || opts?.preferAac !== undefined
+            ? { forceRefresh: Boolean(opts?.forceRefresh), preferAac: opts?.preferAac }
+            : undefined;
+        resolved = await window.korda.catalog.resolveStream(tr, resolveOpts);
       } catch {
         resolved = { ok: false, errorMessage: 'No se pudo obtener el stream de audio.' };
       }
       if (loadSeqRef.current !== seq) return;
 
-      const handleFailure = async (msg: string) => {
+      const handleFailure = async (msg: string, flipCodec = false) => {
         if (loadSeqRef.current !== seq) return;
         if (!opts?.forceRefresh && tr.source === 'online') {
-          await loadTrackByIndex(list, idx, { autoAdvanceOnFail: opts?.autoAdvanceOnFail, forceRefresh: true });
+          await loadTrackByIndex(list, idx, {
+            autoAdvanceOnFail: opts?.autoAdvanceOnFail,
+            forceRefresh: true,
+            preferAac: flipCodec ? !isAndroidHost : undefined,
+          });
           return;
         }
         if (opts?.autoAdvanceOnFail && consecutiveErrorsRef.current < 3 && list.length > 1) {
@@ -187,10 +204,14 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch (err) {
         if (loadSeqRef.current !== seq) return;
         if (err instanceof Error && err.name === 'AbortError') return;
-        await handleFailure('Error al iniciar la reproducción de audio.');
+        const errTag = studioEngine.getLastMediaErrorDetail();
+        await handleFailure(
+          errTag ? `Error al iniciar la reproducción de audio (${errTag}).` : 'Error al iniciar la reproducción de audio.',
+          true,
+        );
       }
     },
-    [],
+    [isAndroidHost],
   );
 
   const nextTrack = useCallback(
@@ -290,6 +311,7 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [loadTrackByIndex]);
 
   const togglePlayPause = useCallback(() => {
+    studioEngine.unlockFromGesture(stateRef.current.settings.eq);
     if (playing) {
       studioEngine.pause();
       setPlaying(false);
@@ -322,6 +344,18 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       onEnded: () => void nextTrackRef.current(true),
       onError: (reason) => handleEngineErrorRef.current(reason),
     });
+
+    const unlockOnce = () => {
+      studioEngine.unlockFromGesture(stateRef.current.settings.eq);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('touchstart', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
   }, []);
 
   useEffect(() => {

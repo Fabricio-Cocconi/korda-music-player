@@ -45,6 +45,114 @@ export class KordaStudioEngine {
   private onErrorCb?: (reason: string) => void;
   private endedFired = false;
   private switching = false;
+  private directMode = false;
+  private directAudio: HTMLAudioElement | null = null;
+  private directHls: Hls | null = null;
+  private lastMediaError = '';
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  private captureMediaError(el: HTMLAudioElement | null, fallback?: unknown): string {
+    const code = el?.error?.code;
+    const msg = el?.error?.message;
+    if (code) {
+      this.lastMediaError = `MEDIA_${code}${msg ? `:${msg}` : ''}`;
+      return this.lastMediaError;
+    }
+    if (fallback instanceof Error) {
+      this.lastMediaError = `${fallback.name}${fallback.message ? `:${fallback.message}` : ''}`;
+      return this.lastMediaError;
+    }
+    this.lastMediaError = 'PLAY_FAILED';
+    return this.lastMediaError;
+  }
+
+  getLastMediaErrorDetail(): string {
+    return this.lastMediaError;
+  }
+
+  unlockFromGesture(eq?: KordaEqConfig): void {
+    if (this.directMode) return;
+    try {
+      if (eq && !this.ctx) {
+        this.ensureGraph(eq);
+      }
+      if (this.ctx?.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      this.directMode = true;
+    }
+  }
+
+  private ensureDirectAudio(): HTMLAudioElement {
+    if (this.directAudio) return this.directAudio;
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.volume = this.volumeValue;
+
+    audio.addEventListener('timeupdate', () => {
+      if (!this.directMode) return;
+      this.onTimeCb?.((audio.currentTime || 0) * 1000, Number.isFinite(audio.duration) ? audio.duration * 1000 : 0);
+      if (audio.ended && !this.endedFired) {
+        this.endedFired = true;
+        this.onEndedCb?.();
+      }
+    });
+    audio.addEventListener('ended', () => {
+      if (this.directMode && !this.endedFired) {
+        this.endedFired = true;
+        this.onEndedCb?.();
+      }
+    });
+    audio.addEventListener('play', () => {
+      if (this.directMode) {
+        this.endedFired = false;
+        this.onPlayStateCb?.(true);
+      }
+    });
+    audio.addEventListener('pause', () => {
+      if (this.directMode && !audio.ended && !this.switching) {
+        this.onPlayStateCb?.(false);
+      }
+    });
+    audio.addEventListener('error', () => {
+      if (this.directMode && !this.switching && audio.getAttribute('src')) {
+        this.onErrorCb?.(this.captureMediaError(audio));
+      }
+    });
+
+    this.directAudio = audio;
+    return audio;
+  }
+
+  private async playDirectUrl(url: string, isLive: boolean): Promise<void> {
+    this.directMode = true;
+    const audio = this.ensureDirectAudio();
+    audio.volume = this.volumeValue;
+    if (this.directHls) {
+      this.directHls.destroy();
+      this.directHls = null;
+    }
+    if (isLive && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      this.directHls = hls;
+      hls.loadSource(url);
+      hls.attachMedia(audio);
+    } else {
+      audio.src = url;
+      audio.load();
+    }
+    try {
+      await audio.play();
+      this.lastMediaError = '';
+    } catch (err) {
+      this.captureMediaError(audio, err);
+      throw err;
+    }
+  }
 
   setCallbacks(cbs: {
     onEnded?: () => void;
@@ -225,25 +333,42 @@ export class KordaStudioEngine {
 
   setVolume(level: number): void {
     this.volumeValue = Math.max(0, Math.min(1, level));
+    if (this.directAudio) {
+      this.directAudio.volume = this.volumeValue;
+    }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.volumeValue, this.ctx.currentTime, 0.015);
     }
   }
 
   async playUrl(url: string, eq: KordaEqConfig, isLive = false, crossfadeSec = 0): Promise<void> {
-    this.ensureGraph(eq);
-    if (this.ctx?.state === 'suspended') await this.ctx.resume();
-
-    const decks = this.decks!;
-    const prevIdx = this.activeDeck;
-    const nextIdx = crossfadeSec > 0 ? 1 - prevIdx : prevIdx;
-    const prev = decks[prevIdx];
-    const next = decks[nextIdx];
-
+    this.lastMediaError = '';
     this.switching = true;
     this.endedFired = false;
 
     try {
+      if (this.directMode) {
+        await this.playDirectUrl(url, isLive);
+        return;
+      }
+
+      try {
+        this.ensureGraph(eq);
+      } catch {
+        await this.playDirectUrl(url, isLive);
+        return;
+      }
+
+      if (this.ctx?.state === 'suspended') {
+        await Promise.race([this.ctx.resume().catch(() => {}), this.delay(450)]);
+      }
+
+      const decks = this.decks!;
+      const prevIdx = this.activeDeck;
+      const nextIdx = crossfadeSec > 0 ? 1 - prevIdx : prevIdx;
+      const prev = decks[prevIdx];
+      const next = decks[nextIdx];
+
       if (next.hls) {
         next.hls.destroy();
         next.hls = null;
@@ -277,30 +402,71 @@ export class KordaStudioEngine {
         next.audio.src = url;
         next.audio.load();
       }
-      await next.audio.play();
+
+      try {
+        await next.audio.play();
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw err;
+        }
+        this.captureMediaError(next.audio, err);
+        try {
+          if (next.hls) {
+            next.hls.destroy();
+            next.hls = null;
+          }
+          next.audio.pause();
+          next.audio.removeAttribute('src');
+        } catch {
+          // ignore cleanup error
+        }
+        await this.playDirectUrl(url, isLive);
+      }
     } finally {
       this.switching = false;
     }
   }
 
   getPlaybackClockMs(): number {
-    const audio = this.decks?.[this.activeDeck]?.audio;
+    const audio = this.directMode ? this.directAudio : this.decks?.[this.activeDeck]?.audio;
     if (!audio || !Number.isFinite(audio.currentTime)) return 0;
     return audio.currentTime * 1000;
   }
 
   async play(eq: KordaEqConfig): Promise<void> {
-    this.ensureGraph(eq);
-    if (this.ctx?.state === 'suspended') await this.ctx.resume();
-    await this.decks![this.activeDeck].audio.play();
+    if (this.directMode) {
+      const audio = this.ensureDirectAudio();
+      await audio.play();
+      return;
+    }
+    try {
+      this.ensureGraph(eq);
+      if (this.ctx?.state === 'suspended') {
+        await Promise.race([this.ctx.resume().catch(() => {}), this.delay(450)]);
+      }
+      await this.decks![this.activeDeck].audio.play();
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      const webAudioSrc = this.decks?.[this.activeDeck]?.audio.getAttribute('src');
+      if (webAudioSrc) {
+        await this.playDirectUrl(webAudioSrc, false);
+      } else {
+        this.captureMediaError(this.decks?.[this.activeDeck]?.audio ?? null, err);
+        throw err;
+      }
+    }
   }
 
   pause(): void {
+    if (this.directMode) {
+      this.directAudio?.pause();
+      return;
+    }
     this.decks?.[this.activeDeck].audio.pause();
   }
 
   seekTo(ms: number): void {
-    const audio = this.decks?.[this.activeDeck].audio;
+    const audio = this.directMode ? this.directAudio : this.decks?.[this.activeDeck].audio;
     if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
       audio.currentTime = Math.max(0, Math.min(audio.duration, ms / 1000));
     }
@@ -308,6 +474,23 @@ export class KordaStudioEngine {
 
   getMeterFrame(): MeterFrame {
     const emptyBins = Array.from({ length: 24 }, () => 0);
+    if (this.directMode) {
+      if (!this.directAudio || this.directAudio.paused) {
+        return { left: 0, right: 0, low: 0, mid: 0, high: 0, bins: emptyBins };
+      }
+      const t = (this.directAudio.currentTime || 0) * 3.8;
+      const bins = Array.from({ length: 24 }, (_, idx) => {
+        const wave = 0.32 + 0.28 * Math.sin(t * (1.2 + idx * 0.17) + idx * 0.85);
+        const tilt = idx < 8 ? 1.15 : idx < 16 ? 0.92 : 0.72;
+        return Math.max(0.08, Math.min(0.88, wave * tilt * Math.max(0.25, this.volumeValue)));
+      });
+      const avg = (a: number, b: number) => bins.slice(a, b).reduce((s, v) => s + v, 0) / Math.max(1, b - a);
+      const low = avg(0, 6);
+      const mid = avg(6, 15);
+      const high = avg(15, 24);
+      const level = Math.min(0.85, (low * 0.5 + mid * 0.35 + high * 0.15) * 1.15);
+      return { left: level, right: Math.max(0.05, level * 0.94), low, mid, high, bins };
+    }
     if (!this.analyserMain || !this.analyserL || !this.analyserR || !this.decks || this.decks[this.activeDeck].audio.paused) {
       return { left: 0, right: 0, low: 0, mid: 0, high: 0, bins: emptyBins };
     }

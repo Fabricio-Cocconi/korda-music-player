@@ -237,7 +237,7 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'korda:resolve-stream',
-    async (_e, track: KordaTrack, opts?: { forceRefresh?: boolean }): Promise<StreamResolution> => {
+    async (_e, track: KordaTrack, opts?: { forceRefresh?: boolean; preferAac?: boolean }): Promise<StreamResolution> => {
       if (track.source === 'local') {
         return {
           ok: true,

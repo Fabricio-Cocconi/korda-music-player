@@ -251,6 +251,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       solveChallenges: async () => null,
     },
     httpFetch,
+    { preferAac: true },
   );
 
   const state = loadMobileState(host);
@@ -336,7 +337,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       if (!updateTriggered) {
         updateTriggered = true;
         window.setTimeout(() => {
-          void checkForUpdates('1.2.2', { platform: 'android', httpFetch }).then((info) => {
+          void checkForUpdates('1.2.3', { platform: 'android', httpFetch }).then((info) => {
             if (info.hasUpdate) updateListeners.forEach((cb) => cb(info));
           });
         }, 4500);
@@ -494,7 +495,10 @@ export function installKordaMobileBridgeIfNeeded(): void {
       playlist: (id: string) => catalog.getPlaylistTracks(id),
       radio: (videoId: string) => catalog.getRadioQueue(videoId),
       liveStations: () => catalog.getLiveStations(),
-      resolveStream: async (track: KordaTrack, opts?: { forceRefresh?: boolean }): Promise<StreamResolution> => {
+      resolveStream: async (
+        track: KordaTrack,
+        opts?: { forceRefresh?: boolean; preferAac?: boolean },
+      ): Promise<StreamResolution> => {
         if (track.source === 'local') {
           if (track.providerKey.startsWith('korda-tape-')) {
             return {
@@ -647,8 +651,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
         fetchSyncedLyrics(req, httpFetch),
     },
     app: {
-      version: async () => '1.2.2',
-      checkUpdates: () => checkForUpdates('1.2.2', { platform: 'android', httpFetch }),
+      version: async () => '1.2.3',
+      checkUpdates: () => checkForUpdates('1.2.3', { platform: 'android', httpFetch }),
       openExternal: async (rawUrl: string) => {
         try {
           const parsed = new URL(rawUrl);
