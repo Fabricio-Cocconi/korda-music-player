@@ -11,7 +11,7 @@ import {
   type UpdateCheckResult,
 } from '../../shared/kordaTypes';
 import { MusicCatalogClient } from '../../electron/catalog/musicCatalog';
-import { StreamResolver } from '../../electron/catalog/streamResolver';
+import { resolveTrackStreamWithFallback, StreamResolver } from '../../electron/catalog/streamResolver';
 import { fetchSyncedLyrics } from '../../electron/lyricsClient';
 import { checkForUpdates } from '../../electron/updater';
 
@@ -336,7 +336,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       if (!updateTriggered) {
         updateTriggered = true;
         window.setTimeout(() => {
-          void checkForUpdates('1.2.1', { platform: 'android', httpFetch }).then((info) => {
+          void checkForUpdates('1.2.2', { platform: 'android', httpFetch }).then((info) => {
             if (info.hasUpdate) updateListeners.forEach((cb) => cb(info));
           });
         }, 4500);
@@ -494,7 +494,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       playlist: (id: string) => catalog.getPlaylistTracks(id),
       radio: (videoId: string) => catalog.getRadioQueue(videoId),
       liveStations: () => catalog.getLiveStations(),
-      resolveStream: async (track: KordaTrack): Promise<StreamResolution> => {
+      resolveStream: async (track: KordaTrack, opts?: { forceRefresh?: boolean }): Promise<StreamResolution> => {
         if (track.source === 'local') {
           if (track.providerKey.startsWith('korda-tape-')) {
             return {
@@ -521,8 +521,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
           return { ok: false, errorMessage: 'Archivo de audio no disponible en el dispositivo.' };
         }
 
-        const stream = await resolver.resolve(track.providerKey);
-        if (!stream) {
+        const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, opts);
+        if (!hit) {
           return { ok: false, errorMessage: 'No se pudo obtener el stream de audio de esta pista.' };
         }
         if (host) {
@@ -530,24 +530,24 @@ export function installKordaMobileBridgeIfNeeded(): void {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Korda-Token': token },
             body: JSON.stringify({
-              videoId: track.providerKey,
-              url: stream.url,
-              userAgent: stream.userAgent,
-              mimeType: stream.mimeType,
+              videoId: hit.resolvedVideoId,
+              url: hit.stream.url,
+              userAgent: hit.stream.userAgent,
+              mimeType: hit.stream.mimeType,
             }),
           });
           return {
             ok: true,
-            proxyUrl: `/stream/remote/${encodeURIComponent(track.providerKey)}`,
-            mimeType: stream.mimeType,
-            quality: stream.quality,
+            proxyUrl: `/stream/remote/${encodeURIComponent(hit.resolvedVideoId)}?t=${Date.now()}`,
+            mimeType: hit.stream.mimeType,
+            quality: hit.stream.quality,
           };
         }
         return {
           ok: true,
-          proxyUrl: stream.url,
-          mimeType: stream.mimeType,
-          quality: stream.quality,
+          proxyUrl: hit.stream.url,
+          mimeType: hit.stream.mimeType,
+          quality: hit.stream.quality,
         };
       },
     },
@@ -647,8 +647,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
         fetchSyncedLyrics(req, httpFetch),
     },
     app: {
-      version: async () => '1.2.1',
-      checkUpdates: () => checkForUpdates('1.2.1', { platform: 'android', httpFetch }),
+      version: async () => '1.2.2',
+      checkUpdates: () => checkForUpdates('1.2.2', { platform: 'android', httpFetch }),
       openExternal: async (rawUrl: string) => {
         try {
           const parsed = new URL(rawUrl);

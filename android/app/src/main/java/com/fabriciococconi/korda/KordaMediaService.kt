@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -48,6 +49,7 @@ class KordaMediaService : Service() {
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var notifManager: NotificationManager
+    private var wakeLock: PowerManager.WakeLock? = null
     private val imgExecutor = Executors.newSingleThreadExecutor()
 
     private var curTitle = "KORDA"
@@ -116,6 +118,7 @@ class KordaMediaService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        releaseWakeLock()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -131,12 +134,35 @@ class KordaMediaService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         imgExecutor.shutdownNow()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
             mediaSession.release()
         }
         super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Korda::PlaybackWakeLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wakeLock?.acquire(15 * 60 * 1000L)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -245,12 +271,14 @@ class KordaMediaService : Service() {
 
         try {
             if (curPlaying) {
+                acquireWakeLock()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
                 } else {
                     startForeground(NOTIF_ID, notif)
                 }
             } else {
+                releaseWakeLock()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_DETACH)
                 }

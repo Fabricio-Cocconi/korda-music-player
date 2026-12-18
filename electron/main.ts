@@ -6,7 +6,7 @@ import type { KordaSettings, KordaTrack, KordaWindowMode, StreamResolution } fro
 import { AudioProxyServer } from './audioProxy.ts';
 import { CipherSolver } from './catalog/cipherSolver.ts';
 import { MusicCatalogClient } from './catalog/musicCatalog.ts';
-import { StreamResolver } from './catalog/streamResolver.ts';
+import { resolveTrackStreamWithFallback, StreamResolver } from './catalog/streamResolver.ts';
 import { fetchSyncedLyrics } from './lyricsClient.ts';
 import { KordaStore } from './storage/kordaStore.ts';
 import { checkForUpdates } from './updater.ts';
@@ -235,25 +235,28 @@ function registerIpc(): void {
   ipcMain.handle('korda:catalog-radio', (_e, videoId: string) => catalog.getRadioQueue(videoId));
   ipcMain.handle('korda:catalog-live', () => catalog.getLiveStations());
 
-  ipcMain.handle('korda:resolve-stream', async (_e, track: KordaTrack): Promise<StreamResolution> => {
-    if (track.source === 'local') {
+  ipcMain.handle(
+    'korda:resolve-stream',
+    async (_e, track: KordaTrack, opts?: { forceRefresh?: boolean }): Promise<StreamResolution> => {
+      if (track.source === 'local') {
+        return {
+          ok: true,
+          proxyUrl: proxy.localStreamUrl(track.providerKey),
+          quality: track.quality,
+        };
+      }
+      const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, opts);
+      if (!hit) {
+        return { ok: false, errorMessage: 'No se pudo obtener el stream de audio de esta pista.' };
+      }
       return {
         ok: true,
-        proxyUrl: proxy.localStreamUrl(track.providerKey),
-        quality: track.quality,
+        proxyUrl: `${proxy.remoteStreamUrl(hit.resolvedVideoId)}?t=${Date.now()}`,
+        mimeType: hit.stream.mimeType,
+        quality: hit.stream.quality,
       };
-    }
-    const stream = await resolver.resolve(track.providerKey);
-    if (!stream) {
-      return { ok: false, errorMessage: 'No se pudo obtener el stream de audio de esta pista.' };
-    }
-    return {
-      ok: true,
-      proxyUrl: proxy.remoteStreamUrl(track.providerKey),
-      mimeType: stream.mimeType,
-      quality: stream.quality,
-    };
-  });
+    },
+  );
 
   ipcMain.handle('korda:taste-play', (_e, track: KordaTrack) => {
     store.recordPlay(track);

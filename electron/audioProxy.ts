@@ -81,13 +81,24 @@ export class AudioProxyServer {
 
     if (urlPath.startsWith('/remote/')) {
       const videoId = decodeURIComponent(urlPath.slice('/remote/'.length));
+      res.setHeader('Cache-Control', 'no-store');
       const resolved = await this.resolver.resolve(videoId);
       if (!resolved) {
         res.writeHead(502);
         res.end();
         return;
       }
-      await this.pipeUpstream(resolved.url, resolved.userAgent, resolved.mimeType, req, res);
+      const status = await this.pipeUpstream(resolved.url, resolved.userAgent, resolved.mimeType, req, res, true);
+      if ((status === 403 || status === 410) && !res.headersSent) {
+        this.resolver.forget(videoId);
+        const refreshed = await this.resolver.resolve(videoId, { forceRefresh: true });
+        if (!refreshed) {
+          res.writeHead(502);
+          res.end();
+          return;
+        }
+        await this.pipeUpstream(refreshed.url, refreshed.userAgent, refreshed.mimeType, req, res, false);
+      }
       return;
     }
 
@@ -128,11 +139,25 @@ export class AudioProxyServer {
     fallbackMime: string,
     req: http.IncomingMessage,
     res: http.ServerResponse,
-  ): Promise<void> {
+    deferErrorStatus = false,
+  ): Promise<number> {
+    const ac = new AbortController();
+    const connectTimer = setTimeout(() => ac.abort(), 15000);
+    const onClose = () => ac.abort();
+    req.once('close', onClose);
+    res.once('close', onClose);
+
     try {
       const headers: Record<string, string> = { 'User-Agent': userAgent };
       if (req.headers.range) headers.Range = req.headers.range;
-      const upstream = await fetch(upstreamUrl, { headers, signal: AbortSignal.timeout(15000) });
+      const upstream = await fetch(upstreamUrl, { headers, signal: ac.signal });
+      clearTimeout(connectTimer);
+
+      if (deferErrorStatus && (upstream.status === 403 || upstream.status === 410)) {
+        void upstream.body?.cancel().catch(() => {});
+        return upstream.status;
+      }
+
       const outHeaders: Record<string, string> = {
         'Content-Type': upstream.headers.get('content-type') ?? fallbackMime,
         'Accept-Ranges': 'bytes',
@@ -145,10 +170,10 @@ export class AudioProxyServer {
       res.writeHead(upstream.status, outHeaders);
       if (!upstream.body) {
         res.end();
-        return;
+        return upstream.status;
       }
       const reader = upstream.body.getReader();
-      req.on('close', () => {
+      req.once('close', () => {
         void reader.cancel().catch(() => {});
       });
       while (true) {
@@ -156,10 +181,16 @@ export class AudioProxyServer {
         if (done) break;
         if (!res.writableEnded) res.write(value);
       }
-      res.end();
+      if (!res.writableEnded) res.end();
+      return upstream.status;
     } catch {
       if (!res.headersSent) res.writeHead(502);
-      res.end();
+      if (!res.writableEnded) res.end();
+      return 502;
+    } finally {
+      clearTimeout(connectTimer);
+      req.off('close', onClose);
+      res.off('close', onClose);
     }
   }
 }

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { AudioProxyServer } from '../electron/audioProxy';
 import { CipherSolver } from '../electron/catalog/cipherSolver';
 import { MusicCatalogClient } from '../electron/catalog/musicCatalog';
-import { StreamResolver } from '../electron/catalog/streamResolver';
+import { resolveTrackStreamWithFallback, StreamResolver } from '../electron/catalog/streamResolver';
 import { parseLrcLines } from '../electron/lyricsClient';
 import { KordaStore } from '../electron/storage/kordaStore';
 import { checkForUpdates, isNewerVersion } from '../electron/updater';
@@ -14,6 +14,7 @@ import { computeEqHeadroomGain } from '../src/audio/studioEngine';
 import { playStartupChord, resetUiSynthForTest } from '../src/audio/uiSynth';
 import { KORDA_SKINS } from '../src/theme/skins';
 import { radToClockDeg } from '../src/components/KordaWheel';
+import { computeWordProgress } from '../src/components/DynamicLyricsScreen';
 import { resolveTrackArtwork } from '../shared/kordaTypes';
 
 describe('KORDA Core, DSP & Persistence', () => {
@@ -199,5 +200,87 @@ describe('KORDA Core, DSP & Persistence', () => {
         kind: 'SONG',
       }),
     ).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+  });
+
+  it('tracks explicit LRC endMs markers from empty timestamp lines', () => {
+    const lines = parseLrcLines('[00:05.00]Primera frase\n[00:09.25]\n[00:14.00]Segunda frase\n[00:18.00]Tercera frase');
+    expect(lines.length).toBe(3);
+    expect(lines[0].endMs).toBe(9250);
+    expect(lines[1].endMs).toBeUndefined();
+    expect(lines[2].startMs).toBe(18000);
+  });
+
+  it('computes sequential word-by-word karaoke progress without lighting all rows at once', () => {
+    const wordsAt25 = computeWordProgress('Cuando la noche cae sobre toda la ciudad', 0.25);
+    expect(wordsAt25.length).toBe(8);
+    expect(wordsAt25[0].fillPct).toBe(100);
+    expect(wordsAt25[wordsAt25.length - 1].fillPct).toBe(0);
+    expect(wordsAt25[wordsAt25.length - 2].fillPct).toBe(0);
+
+    const wordsAt100 = computeWordProgress('Cuando la noche cae sobre toda la ciudad', 1.0);
+    expect(wordsAt100.every((w) => w.fillPct === 100)).toBe(true);
+  });
+
+  it('falls back to a playable search candidate when the primary track stream fails', async () => {
+    const fakeResolver = {
+      resolve: async (videoId: string) =>
+        videoId === 'alt-ok'
+          ? {
+              url: 'https://example.com/audio.m4a',
+              userAgent: 'Test',
+              mimeType: 'audio/mp4',
+              quality: { codec: 'AAC' as const, bitrateKbps: 128 },
+            }
+          : null,
+    } as unknown as StreamResolver;
+
+    const fakeCatalog = {
+      search: async () => ({
+        tracks: [
+          {
+            id: 'online|bad-alt',
+            source: 'online' as const,
+            providerKey: 'bad-alt',
+            environment: 'ONLINE' as const,
+            title: 'Cancion de Prueba',
+            artists: [{ name: 'Artista X' }],
+            artistDisplay: 'Artista X',
+            durationMs: 180000,
+            kind: 'SONG' as const,
+          },
+          {
+            id: 'online|alt-ok',
+            source: 'online' as const,
+            providerKey: 'alt-ok',
+            environment: 'ONLINE' as const,
+            title: 'Cancion de Prueba (Audio)',
+            artists: [{ name: 'Artista X' }],
+            artistDisplay: 'Artista X',
+            durationMs: 181000,
+            kind: 'SONG' as const,
+          },
+        ],
+      }),
+    };
+
+    const hit = await resolveTrackStreamWithFallback(
+      {
+        id: 'online|blocked-id',
+        source: 'online',
+        providerKey: 'blocked-id',
+        environment: 'ONLINE',
+        title: 'Cancion de Prueba',
+        artists: [{ name: 'Artista X' }],
+        artistDisplay: 'Artista X',
+        durationMs: 180000,
+        kind: 'SONG',
+      },
+      fakeResolver,
+      fakeCatalog,
+    );
+
+    expect(hit).not.toBeNull();
+    expect(hit?.resolvedVideoId).toBe('alt-ok');
+    expect(hit?.stream.mimeType).toBe('audio/mp4');
   });
 });

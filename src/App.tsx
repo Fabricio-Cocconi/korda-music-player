@@ -478,7 +478,8 @@ const Mp3Content: React.FC = () => {
         return albumDetail.tracks.map((t, idx) => ({
           key: `abt:${t.id}`,
           label: `${idx + 1}. ${t.title}`,
-          sub: albumDetail.album.artistDisplay,
+          sub: t.artistDisplay || albumDetail.album.artistDisplay,
+          artworkUrl: t.artworkUrl ?? albumDetail.album.artworkUrl,
           onSelect: () => {
             void playTracks(albumDetail.tracks, idx);
             push({ id: 'NOW_PLAYING', cursor: 0 });

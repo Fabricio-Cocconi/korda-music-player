@@ -1,4 +1,4 @@
-import type { KordaCodec, KordaQuality } from '../../shared/kordaTypes.ts';
+import type { KordaCodec, KordaQuality, KordaTrack } from '../../shared/kordaTypes.ts';
 
 export interface CipherSolutions {
   n: Record<string, string>;
@@ -72,8 +72,7 @@ function codecFromMime(mimeType: string): KordaCodec {
 }
 
 export class StreamResolver {
-  private visitorData: string | undefined;
-  private visitorFetchedAt = 0;
+  private visitorDataByClient = new Map<string, { value: string; fetchedAt: number }>();
   private cache = new Map<string, { stream: ResolvedAudioStream; until: number }>();
   private readonly cipherSolver: CipherSolverLike;
   private readonly httpFetch: typeof fetch;
@@ -94,9 +93,13 @@ export class StreamResolver {
     this.cache.delete(videoId);
   }
 
-  async resolve(videoId: string): Promise<ResolvedAudioStream | null> {
-    const cached = this.getCached(videoId);
-    if (cached) return cached;
+  async resolve(videoId: string, opts?: { forceRefresh?: boolean }): Promise<ResolvedAudioStream | null> {
+    if (opts?.forceRefresh) {
+      this.forget(videoId);
+    } else {
+      const cached = this.getCached(videoId);
+      if (cached) return cached;
+    }
 
     for (const profile of CLIENT_PROFILES) {
       const candidate = await this.tryProfile(profile, videoId);
@@ -115,8 +118,9 @@ export class StreamResolver {
   }
 
   private async ensureVisitorData(profile: ClientProfile): Promise<string | undefined> {
-    if (this.visitorData && Date.now() - this.visitorFetchedAt < 4 * 60 * 60_000) {
-      return this.visitorData;
+    const hit = this.visitorDataByClient.get(profile.clientName);
+    if (hit && Date.now() - hit.fetchedAt < 4 * 60 * 60_000) {
+      return hit.value;
     }
     try {
       const res = await this.httpFetch('https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
@@ -142,14 +146,17 @@ export class StreamResolver {
       if (res.ok) {
         const json = (await res.json()) as { responseContext?: { visitorData?: string } };
         if (json.responseContext?.visitorData) {
-          this.visitorData = json.responseContext.visitorData;
-          this.visitorFetchedAt = Date.now();
+          this.visitorDataByClient.set(profile.clientName, {
+            value: json.responseContext.visitorData,
+            fetchedAt: Date.now(),
+          });
+          return json.responseContext.visitorData;
         }
       }
     } catch {
       // Optional visitorData
     }
-    return this.visitorData;
+    return hit?.value;
   }
 
   private async tryProfile(profile: ClientProfile, videoId: string): Promise<ResolvedAudioStream | null> {
@@ -194,6 +201,15 @@ export class StreamResolver {
       const json = (await res.json()) as {
         playabilityStatus?: { status?: string };
         streamingData?: {
+          formats?: Array<{
+            itag?: number;
+            url?: string;
+            signatureCipher?: string;
+            mimeType?: string;
+            bitrate?: number;
+            audioSampleRate?: string;
+            approxDurationMs?: string;
+          }>;
           adaptiveFormats?: Array<{
             itag?: number;
             url?: string;
@@ -208,16 +224,32 @@ export class StreamResolver {
 
       if (json.playabilityStatus?.status !== 'OK') return null;
       const adaptive = json.streamingData?.adaptiveFormats ?? [];
-      const audioFormats = adaptive
-        .filter((f) => (f.mimeType ?? '').startsWith('audio/') && (f.url || f.signatureCipher))
-        .sort((a, b) => {
-          const score = (f: typeof a) => {
-            const mime = (f.mimeType ?? '').toLowerCase();
-            return (mime.includes('opus') ? 500_000 : 100_000) + (f.bitrate ?? 0);
-          };
-          return score(b) - score(a);
+      const rawAudio = adaptive.filter((f) => (f.mimeType ?? '').startsWith('audio/') && (f.url || f.signatureCipher));
+      const opusFormats = rawAudio
+        .filter((f) => (f.mimeType ?? '').toLowerCase().includes('opus'))
+        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
+        .slice(0, 2);
+      const mp4AudioFormats = rawAudio
+        .filter((f) => {
+          const m = (f.mimeType ?? '').toLowerCase();
+          return m.includes('mp4') || m.includes('aac') || m.includes('mp4a');
         })
-        .slice(0, 3);
+        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
+        .slice(0, 2);
+      const otherAudioFormats = rawAudio
+        .filter((f) => !opusFormats.includes(f) && !mp4AudioFormats.includes(f))
+        .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+
+      let audioFormats = [...opusFormats, ...mp4AudioFormats, ...otherAudioFormats].slice(0, 5);
+      if (audioFormats.length === 0) {
+        audioFormats = (json.streamingData?.formats ?? [])
+          .filter((f) => {
+            const m = (f.mimeType ?? '').toLowerCase();
+            return (m.includes('audio') || m.includes('mp4')) && (f.url || f.signatureCipher);
+          })
+          .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))
+          .slice(0, 2);
+      }
 
       for (const fmt of audioFormats) {
         let finalUrl = fmt.url;
@@ -285,4 +317,90 @@ export class StreamResolver {
       return false;
     }
   }
+}
+
+function normalizeForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanFallbackTitle(title: string): string {
+  return title
+    .replace(/\s*[\(\[]\s*(?:official\s*(?:music\s*)?video|video\s*oficial|official\s*audio|audio|letra|lyrics?|con\s+[^)\]]+|feat\.?\s+[^)\]]+|ft\.?\s+[^)\]]+)\s*[\)\]]/gi, '')
+    .replace(/\s*\|\s*.*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function primaryFallbackArtist(artist: string): string {
+  return artist.split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bcon\b)\s*/i)[0]?.trim() || artist.trim();
+}
+
+function scoreCandidateMatch(source: KordaTrack, cand: KordaTrack): number {
+  const srcTitleTokens = normalizeForMatch(cleanFallbackTitle(source.title)).split(' ').filter((w) => w.length >= 2);
+  const candTitleNorm = normalizeForMatch(cand.title);
+  let score = 0;
+  for (const tok of srcTitleTokens) {
+    if (candTitleNorm.includes(tok)) score += 12;
+  }
+  const srcArtist = normalizeForMatch(primaryFallbackArtist(source.artistDisplay));
+  const candArtist = normalizeForMatch(cand.artistDisplay);
+  if (srcArtist && candArtist.includes(srcArtist)) score += 20;
+
+  if (source.durationMs && cand.durationMs) {
+    const diffMs = Math.abs(source.durationMs - cand.durationMs);
+    if (diffMs <= 15_000) score += 25;
+    else if (diffMs <= 45_000) score += 12;
+    else score -= 15;
+  }
+  if (/remix/i.test(cand.title) && !/remix/i.test(source.title)) score -= 6;
+  return score;
+}
+
+export async function resolveTrackStreamWithFallback(
+  track: KordaTrack,
+  resolver: StreamResolver,
+  catalog: { search(q: string): Promise<{ tracks: KordaTrack[] }> },
+  opts?: { forceRefresh?: boolean },
+): Promise<{ stream: ResolvedAudioStream; resolvedVideoId: string } | null> {
+  const direct = await resolver.resolve(track.providerKey, opts);
+  if (direct) return { stream: direct, resolvedVideoId: track.providerKey };
+
+  const cleanTitle = cleanFallbackTitle(track.title);
+  const artist = primaryFallbackArtist(track.artistDisplay);
+  const queries = [`${cleanTitle} ${artist}`.trim()];
+  const simplified = cleanTitle.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (simplified && simplified.toLowerCase() !== cleanTitle.toLowerCase()) {
+    queries.push(`${simplified} ${artist}`.trim());
+  }
+
+  const seen = new Set<string>([track.providerKey]);
+  const candidates: KordaTrack[] = [];
+  for (const q of queries) {
+    if (!q) continue;
+    try {
+      const sr = await catalog.search(q);
+      for (const t of sr.tracks) {
+        if (t.source !== 'online' || !t.providerKey || seen.has(t.providerKey)) continue;
+        seen.add(t.providerKey);
+        candidates.push(t);
+      }
+    } catch {
+      // ignore fallback search errors
+    }
+  }
+
+  candidates.sort((a, b) => scoreCandidateMatch(track, b) - scoreCandidateMatch(track, a));
+  for (const cand of candidates.slice(0, 4)) {
+    const stream = await resolver.resolve(cand.providerKey);
+    if (stream) {
+      return { stream, resolvedVideoId: cand.providerKey };
+    }
+  }
+  return null;
 }

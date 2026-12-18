@@ -360,9 +360,13 @@ export class MusicCatalogClient {
   async getAlbumTracks(albumIdOrBrowse: string): Promise<{ album: KordaAlbum; tracks: KordaTrack[] }> {
     const browseId = albumIdOrBrowse.replace(/^online\|/, '');
     const json = await this.postEndpoint('browse', { browseId });
-    const header = asRec(walkAt(json, 'header', 'musicResponsiveHeaderRenderer')) ?? asRec(walkAt(json, 'header', 'musicDetailHeaderRenderer'));
+    const header =
+      asRec(walkAt(json, 'header', 'musicResponsiveHeaderRenderer')) ??
+      asRec(walkAt(json, 'header', 'musicDetailHeaderRenderer')) ??
+      collectByKey(json, 'musicResponsiveHeaderRenderer')[0] ??
+      collectByKey(json, 'musicDetailHeaderRenderer')[0];
     const title = runsText(header?.title) || 'Álbum';
-    const sub = runsText(header?.subtitle) || 'Artista';
+    const sub = runsText(header?.subtitle) || runsText(header?.straplineTextOne) || 'Artista';
     const art = bestThumb(header?.thumbnail);
 
     const tracks: KordaTrack[] = [];

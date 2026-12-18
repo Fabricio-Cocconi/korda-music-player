@@ -42,15 +42,20 @@ export class KordaStudioEngine {
   private onEndedCb?: () => void;
   private onTimeCb?: (posMs: number, durMs: number) => void;
   private onPlayStateCb?: (playing: boolean) => void;
+  private onErrorCb?: (reason: string) => void;
+  private endedFired = false;
+  private switching = false;
 
   setCallbacks(cbs: {
     onEnded?: () => void;
     onTime?: (posMs: number, durMs: number) => void;
     onPlayState?: (playing: boolean) => void;
+    onError?: (reason: string) => void;
   }): void {
     this.onEndedCb = cbs.onEnded;
     this.onTimeCb = cbs.onTime;
     this.onPlayStateCb = cbs.onPlayState;
+    this.onErrorCb = cbs.onError;
   }
 
   private ensureGraph(eq: KordaEqConfig): void {
@@ -136,16 +141,33 @@ export class KordaStudioEngine {
       audio.addEventListener('timeupdate', () => {
         if (this.activeDeck === idx) {
           this.onTimeCb?.((audio.currentTime || 0) * 1000, Number.isFinite(audio.duration) ? audio.duration * 1000 : 0);
+          if (audio.ended && !this.endedFired) {
+            this.endedFired = true;
+            this.onEndedCb?.();
+          }
         }
       });
       audio.addEventListener('ended', () => {
-        if (this.activeDeck === idx) this.onEndedCb?.();
+        if (this.activeDeck === idx && !this.endedFired) {
+          this.endedFired = true;
+          this.onEndedCb?.();
+        }
       });
       audio.addEventListener('play', () => {
-        if (this.activeDeck === idx) this.onPlayStateCb?.(true);
+        if (this.activeDeck === idx) {
+          this.endedFired = false;
+          this.onPlayStateCb?.(true);
+        }
       });
       audio.addEventListener('pause', () => {
-        if (this.activeDeck === idx) this.onPlayStateCb?.(false);
+        if (this.activeDeck === idx && !audio.ended && !this.switching) {
+          this.onPlayStateCb?.(false);
+        }
+      });
+      audio.addEventListener('error', () => {
+        if (this.activeDeck === idx && !this.switching && audio.getAttribute('src')) {
+          this.onErrorCb?.(audio.error?.message || 'MEDIA_ERROR');
+        }
       });
       return { audio, gain, hls: null };
     };
@@ -218,39 +240,53 @@ export class KordaStudioEngine {
     const prev = decks[prevIdx];
     const next = decks[nextIdx];
 
-    if (next.hls) {
-      next.hls.destroy();
-      next.hls = null;
-    }
+    this.switching = true;
+    this.endedFired = false;
 
-    if (crossfadeSec > 0 && nextIdx !== prevIdx && !prev.audio.paused) {
-      const now = this.ctx!.currentTime;
-      prev.gain.gain.setValueAtTime(prev.gain.gain.value, now);
-      prev.gain.gain.linearRampToValueAtTime(0, now + crossfadeSec);
-      const old = prev.audio;
-      window.setTimeout(() => {
-        if (this.activeDeck !== prevIdx) {
-          old.pause();
-          old.removeAttribute('src');
-        }
-      }, crossfadeSec * 1000 + 100);
-      next.gain.gain.setValueAtTime(0.01, now);
-      next.gain.gain.linearRampToValueAtTime(1, now + crossfadeSec);
-    } else {
-      prev.audio.pause();
-      next.gain.gain.value = 1;
-    }
+    try {
+      if (next.hls) {
+        next.hls.destroy();
+        next.hls = null;
+      }
 
-    this.activeDeck = nextIdx;
-    if (isLive && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
-      next.hls = hls;
-      hls.loadSource(url);
-      hls.attachMedia(next.audio);
-    } else {
-      next.audio.src = url;
+      if (crossfadeSec > 0 && nextIdx !== prevIdx && !prev.audio.paused) {
+        const now = this.ctx!.currentTime;
+        prev.gain.gain.setValueAtTime(prev.gain.gain.value, now);
+        prev.gain.gain.linearRampToValueAtTime(0, now + crossfadeSec);
+        const old = prev.audio;
+        window.setTimeout(() => {
+          if (this.activeDeck !== prevIdx) {
+            old.pause();
+            old.removeAttribute('src');
+          }
+        }, crossfadeSec * 1000 + 100);
+        next.gain.gain.setValueAtTime(0.01, now);
+        next.gain.gain.linearRampToValueAtTime(1, now + crossfadeSec);
+      } else {
+        prev.audio.pause();
+        next.gain.gain.value = 1;
+      }
+
+      this.activeDeck = nextIdx;
+      if (isLive && Hls.isSupported()) {
+        const hls = new Hls({ enableWorker: true });
+        next.hls = hls;
+        hls.loadSource(url);
+        hls.attachMedia(next.audio);
+      } else {
+        next.audio.src = url;
+        next.audio.load();
+      }
+      await next.audio.play();
+    } finally {
+      this.switching = false;
     }
-    await next.audio.play();
+  }
+
+  getPlaybackClockMs(): number {
+    const audio = this.decks?.[this.activeDeck]?.audio;
+    if (!audio || !Number.isFinite(audio.currentTime)) return 0;
+    return audio.currentTime * 1000;
   }
 
   async play(eq: KordaEqConfig): Promise<void> {

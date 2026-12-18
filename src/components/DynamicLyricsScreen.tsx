@@ -5,16 +5,59 @@ import { studioEngine } from '../audio/studioEngine';
 import { useKorda } from '../state/kordaContext';
 import { formatMmSs } from './Mp3NowPlaying';
 
+export interface WordProgress {
+  word: string;
+  fillPct: number;
+}
+
+export function computeWordProgress(text: string, lineProgress: number): WordProgress[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const clamped = Math.max(0, Math.min(1, lineProgress));
+  const weights = words.map((word) => {
+    const letters = word.replace(/[^\p{L}\p{N}]/gu, '').length;
+    const pause = /[.,;!?…]$/.test(word) ? 1.8 : 0;
+    return Math.max(2, letters) + pause;
+  });
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
+  let cursor = 0;
+  return words.map((word, idx) => {
+    const start = cursor / totalWeight;
+    cursor += weights[idx];
+    const end = cursor / totalWeight;
+    const span = Math.max(0.001, end - start);
+    const fill = Math.max(0, Math.min(1, (clamped - start) / span));
+    return { word, fillPct: Math.round(fill * 100) };
+  });
+}
+
 export const DynamicLyricsScreen: React.FC = () => {
   const { skin, currentTrack, playing, positionMs, durationMs, lyrics, lyricsLoading, seekTo } = useKorda();
   const [energy, setEnergy] = useState(0.08);
   const [artFailed, setArtFailed] = useState(false);
+  const [livePosMs, setLivePosMs] = useState(positionMs);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const artUrl = resolveTrackArtwork(currentTrack);
 
   useEffect(() => {
     setArtFailed(false);
   }, [artUrl]);
+
+  useEffect(() => {
+    setLivePosMs(positionMs);
+  }, [positionMs]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      const clock = studioEngine.getPlaybackClockMs();
+      if (clock > 0) setLivePosMs(clock);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
 
   useEffect(() => {
     if (!playing) {
@@ -32,13 +75,14 @@ export const DynamicLyricsScreen: React.FC = () => {
 
   const activeIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
+    if (livePosMs < syncedLines[0].startMs - 80) return -1;
     let best = 0;
     for (let i = 0; i < syncedLines.length; i++) {
-      if (syncedLines[i].startMs <= positionMs + 150) best = i;
+      if (syncedLines[i].startMs <= livePosMs + 80) best = i;
       else break;
     }
     return best;
-  }, [syncedLines, positionMs]);
+  }, [syncedLines, livePosMs]);
 
   useEffect(() => {
     if (activeIdx < 0) return;
@@ -46,16 +90,25 @@ export const DynamicLyricsScreen: React.FC = () => {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [activeIdx]);
 
-  const lineSweepPct = useMemo(() => {
+  const lineProgress = useMemo(() => {
     if (activeIdx < 0 || syncedLines.length === 0) return 0;
-    const start = syncedLines[activeIdx].startMs;
+    const cur = syncedLines[activeIdx];
+    const start = cur.startMs;
     const nextStart = syncedLines[activeIdx + 1]?.startMs;
-    const end = nextStart && nextStart > start ? nextStart : Math.max(start + 3200, durationMs || start + 3800);
-    const ratio = (positionMs + 110 - start) / Math.max(380, end - start);
-    return Math.max(6, Math.min(100, Math.round(ratio * 100)));
-  }, [activeIdx, syncedLines, positionMs, durationMs]);
+    const estimatedDur = Math.max(2400, cur.text.length * 95);
+    let end: number;
+    if (cur.endMs && cur.endMs > start) {
+      end = cur.endMs;
+    } else if (nextStart && nextStart > start) {
+      end = start + Math.min(nextStart - start, estimatedDur);
+    } else {
+      end = Math.max(start + 3000, Math.min(durationMs || start + 4000, start + Math.max(3000, cur.text.length * 95)));
+    }
+    const ratio = (livePosMs - start) / Math.max(350, end - start);
+    return Math.max(0, Math.min(1, ratio));
+  }, [activeIdx, syncedLines, livePosMs, durationMs]);
 
-  const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+  const progressPct = durationMs > 0 ? Math.min(100, (livePosMs / durationMs) * 100) : 0;
 
   return (
     <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -163,12 +216,14 @@ export const DynamicLyricsScreen: React.FC = () => {
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
-          padding: lyrics?.status === 'SYNCED' ? '40% 18px' : '18px 18px',
+          overflowX: 'hidden',
+          padding: lyrics?.status === 'SYNCED' ? '26% 16px' : '16px 16px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 18,
-          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 13%, #000 86%, transparent 100%)',
-          maskImage: 'linear-gradient(180deg, transparent 0%, #000 13%, #000 86%, transparent 100%)',
+          gap: 16,
+          boxSizing: 'border-box',
+          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%)',
+          maskImage: 'linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%)',
         }}
       >
         {lyricsLoading && (
@@ -187,7 +242,8 @@ export const DynamicLyricsScreen: React.FC = () => {
           lyrics.lines.map((line, idx) => {
             const isActive = idx === activeIdx;
             const isNext = idx === activeIdx + 1;
-            const isPast = idx < activeIdx;
+            const isPast = activeIdx >= 0 && idx < activeIdx;
+            const words = isActive ? computeWordProgress(line.text, lineProgress) : null;
             return (
               <button
                 key={`${line.startMs}-${idx}`}
@@ -197,41 +253,79 @@ export const DynamicLyricsScreen: React.FC = () => {
                 type="button"
                 onClick={() => seekTo(line.startMs)}
                 style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
                   background: 'transparent',
                   border: 'none',
                   padding: '2px 0',
                   textAlign: 'left',
                   cursor: 'pointer',
                   fontFamily: "'SpaceGrotesk', 'InstrumentSans', sans-serif",
-                  letterSpacing: '-0.015em',
-                  transform: isActive ? 'scale(1.03)' : 'scale(1)',
-                  transformOrigin: 'left center',
-                  filter: isActive || isNext ? 'none' : isPast ? 'blur(0.75px)' : 'blur(0.45px)',
-                  transition: 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease, opacity 280ms ease',
+                  letterSpacing: '-0.012em',
+                  overflowWrap: 'break-word',
+                  wordBreak: 'normal',
+                  filter: isActive || isNext ? 'none' : isPast ? 'blur(0.6px)' : 'blur(0.35px)',
+                  transition: 'filter 260ms ease, opacity 260ms ease',
                 }}
               >
-                <div
-                  style={
-                    isActive
-                      ? {
-                          fontSize: 21,
-                          fontWeight: 800,
-                          lineHeight: 1.24,
-                          backgroundImage: `linear-gradient(90deg, #ffffff 0%, #ffffff ${lineSweepPct}%, rgba(255,255,255,0.34) ${Math.min(100, lineSweepPct + 10)}%)`,
-                          WebkitBackgroundClip: 'text',
-                          color: 'transparent',
-                          filter: 'drop-shadow(0 2px 14px rgba(255,255,255,0.22))',
-                        }
-                      : {
-                          fontSize: isNext ? 16 : 15,
-                          fontWeight: isNext ? 700 : 600,
-                          lineHeight: 1.32,
-                          color: isNext ? 'rgba(255,255,255,0.52)' : isPast ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.32)',
-                        }
-                  }
-                >
-                  {line.text}
-                </div>
+                {isActive && words ? (
+                  <div
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      fontSize: 18.5,
+                      fontWeight: 800,
+                      lineHeight: 1.36,
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      rowGap: 2,
+                    }}
+                  >
+                    {words.map((w, wIdx) => {
+                      const isDone = w.fillPct >= 100;
+                      const isPending = w.fillPct <= 0;
+                      return (
+                        <span
+                          key={`${wIdx}-${w.word}`}
+                          style={{
+                            display: 'inline-block',
+                            marginRight: '0.28em',
+                            ...(isDone
+                              ? {
+                                  color: '#ffffff',
+                                  textShadow: '0 2px 14px rgba(255,255,255,0.24)',
+                                }
+                              : isPending
+                                ? {
+                                    color: 'rgba(255,255,255,0.34)',
+                                  }
+                                : {
+                                    backgroundImage: `linear-gradient(90deg, #ffffff 0%, #ffffff ${w.fillPct}%, rgba(255,255,255,0.34) ${Math.min(100, w.fillPct + 14)}%)`,
+                                    WebkitBackgroundClip: 'text',
+                                    color: 'transparent',
+                                    filter: 'drop-shadow(0 2px 12px rgba(255,255,255,0.18))',
+                                  }),
+                          }}
+                        >
+                          {w.word}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      fontSize: isNext ? 15 : 14.5,
+                      fontWeight: isNext ? 700 : 600,
+                      lineHeight: 1.38,
+                      color: isNext ? 'rgba(255,255,255,0.52)' : isPast ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.32)',
+                      overflowWrap: 'break-word',
+                      wordBreak: 'normal',
+                    }}
+                  >
+                    {line.text}
+                  </div>
+                )}
               </button>
             );
           })}

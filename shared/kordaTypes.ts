@@ -127,6 +127,7 @@ export interface KordaSettings {
 
 export interface LyricsLine {
   startMs: number;
+  endMs?: number;
   text: string;
 }
 

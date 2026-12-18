@@ -115,9 +115,18 @@ class KordaLocalServer(private val context: Context) {
                     path == "/api/http" && method == "POST" -> handleApiHttp(headers, reqBody, output)
                     path == "/api/register-stream" && method == "POST" -> handleRegisterStream(headers, reqBody, output)
                     path == "/api/register-local" && method == "POST" -> handleRegisterLocal(headers, reqBody, output)
-                    path.startsWith("/stream/remote/") -> handleRemoteStream(path.removePrefix("/stream/remote/"), headers, output)
-                    path.startsWith("/stream/demo/") -> handleDemoStream(path.removePrefix("/stream/demo/"), headers, output)
-                    path.startsWith("/stream/local/") -> handleLocalStream(path.removePrefix("/stream/local/"), headers, output)
+                    path.startsWith("/stream/remote/") -> {
+                        sock.soTimeout = 0
+                        handleRemoteStream(path.removePrefix("/stream/remote/"), headers, output)
+                    }
+                    path.startsWith("/stream/demo/") -> {
+                        sock.soTimeout = 0
+                        handleDemoStream(path.removePrefix("/stream/demo/"), headers, output)
+                    }
+                    path.startsWith("/stream/local/") -> {
+                        sock.soTimeout = 0
+                        handleLocalStream(path.removePrefix("/stream/local/"), headers, output)
+                    }
                     else -> serveStatic(path, output)
                 }
             } catch (_: Exception) {
@@ -256,7 +265,7 @@ class KordaLocalServer(private val context: Context) {
         val conn = (URL(entry.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 9000
-            readTimeout = 20000
+            readTimeout = 30000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", entry.userAgent)
             headers["range"]?.let { setRequestProperty("Range", it) }
@@ -271,6 +280,7 @@ class KordaLocalServer(private val context: Context) {
             sb.append("HTTP/1.1 ").append(status).append(if (status == 206) " Partial Content" else " OK").append("\r\n")
             sb.append("Content-Type: ").append(contentType).append("\r\n")
             sb.append("Accept-Ranges: bytes\r\n")
+            sb.append("Cache-Control: no-store\r\n")
             sb.append("Access-Control-Allow-Origin: *\r\n")
             if (contentRange != null) sb.append("Content-Range: ").append(contentRange).append("\r\n")
             if (contentLength != null) sb.append("Content-Length: ").append(contentLength).append("\r\n")

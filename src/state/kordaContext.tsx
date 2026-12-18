@@ -98,90 +98,196 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const stateRef = useRef({ queue, queueIndex, repeat, shuffle, settings });
   stateRef.current = { queue, queueIndex, repeat, shuffle, settings };
+  const loadSeqRef = useRef(0);
+  const consecutiveErrorsRef = useRef(0);
+  const retriedTrackIdRef = useRef<string | null>(null);
+  const positionMsRef = useRef(0);
+  const durationMsRef = useRef(0);
+  positionMsRef.current = positionMs;
+  durationMsRef.current = durationMs;
+  const nextTrackRef = useRef<(fromEnded?: boolean) => Promise<void>>(async () => {});
+  const handleEngineErrorRef = useRef<(reason: string) => void>(() => {});
 
-  const loadTrackByIndex = useCallback(async (list: KordaTrack[], idx: number) => {
-    const tr = list[idx];
-    if (!tr) return;
-    setQueue(list);
-    setQueueIndex(idx);
-    setPositionMs(0);
-    setDurationMs(tr.durationMs ?? 0);
-    setStreamError(null);
-    setLyrics(null);
-    setLyricsLoading(true);
+  const loadTrackByIndex = useCallback(
+    async (list: KordaTrack[], idx: number, opts?: { autoAdvanceOnFail?: boolean; forceRefresh?: boolean }) => {
+      const tr = list[idx];
+      if (!tr) return;
+      const seq = ++loadSeqRef.current;
 
-    void window.korda.lyrics
-      .lookup({
-        title: tr.title,
-        artist: tr.artistDisplay,
-        album: tr.albumTitle,
-        durationMs: tr.durationMs,
-        embeddedLyrics: tr.embeddedLyrics,
-      })
-      .then((res) => setLyrics(res))
-      .finally(() => setLyricsLoading(false));
+      stateRef.current = { ...stateRef.current, queue: list, queueIndex: idx };
+      setQueue(list);
+      setQueueIndex(idx);
+      setPositionMs(0);
+      positionMsRef.current = 0;
+      setDurationMs(tr.durationMs ?? 0);
+      durationMsRef.current = tr.durationMs ?? 0;
+      setStreamError(null);
+      setLyrics(null);
+      setLyricsLoading(true);
 
-    void window.korda.taste.recordPlay(tr).then((res) => setTasteArtists(res.tasteArtists));
+      void window.korda.lyrics
+        .lookup({
+          title: tr.title,
+          artist: tr.artistDisplay,
+          album: tr.albumTitle,
+          durationMs: tr.durationMs,
+          embeddedLyrics: tr.embeddedLyrics,
+        })
+        .then((res) => {
+          if (loadSeqRef.current === seq) setLyrics(res);
+        })
+        .finally(() => {
+          if (loadSeqRef.current === seq) setLyricsLoading(false);
+        });
 
-    const resolved = await window.korda.catalog.resolveStream(tr);
-    if (!resolved.ok || !resolved.proxyUrl) {
-      setPlaying(false);
-      setStreamError(resolved.errorMessage ?? 'Stream no disponible');
-      return;
-    }
+      void window.korda.taste.recordPlay(tr).then((res) => setTasteArtists(res.tasteArtists));
 
-    try {
-      await studioEngine.playUrl(resolved.proxyUrl, stateRef.current.settings.eq, tr.kind === 'LIVE', stateRef.current.settings.crossfadeSec);
-      setPlaying(true);
-    } catch {
-      setPlaying(false);
-      setStreamError('Error al iniciar la reproducción de audio.');
-    }
-  }, []);
+      let resolved: { ok: boolean; proxyUrl?: string; errorMessage?: string };
+      try {
+        resolved = await window.korda.catalog.resolveStream(tr, opts?.forceRefresh ? { forceRefresh: true } : undefined);
+      } catch {
+        resolved = { ok: false, errorMessage: 'No se pudo obtener el stream de audio.' };
+      }
+      if (loadSeqRef.current !== seq) return;
 
-  const nextTrack = useCallback(async () => {
-    const { queue: q, queueIndex: i, repeat: rep, shuffle: shuf } = stateRef.current;
-    if (q.length === 0) return;
-    if (rep === 'ONE') {
-      studioEngine.seekTo(0);
-      await studioEngine.play(stateRef.current.settings.eq);
-      return;
-    }
-    let nextIdx = i + 1;
-    if (shuf && q.length > 1) {
-      nextIdx = Math.floor(Math.random() * q.length);
-    } else if (nextIdx >= q.length) {
-      if (rep === 'ALL') nextIdx = 0;
-      else if (stateRef.current.settings.autoplay) {
-        const current = q[i];
-        const extra = current?.source === 'online' ? await window.korda.catalog.radio(current.providerKey) : await window.korda.catalog.radarMix();
-        const fresh = extra.filter((t) => !q.some((x) => x.id === t.id)).slice(0, 12);
-        if (fresh.length > 0) {
-          const merged = [...q, ...fresh];
-          await loadTrackByIndex(merged, q.length);
+      const handleFailure = async (msg: string) => {
+        if (loadSeqRef.current !== seq) return;
+        if (!opts?.forceRefresh && tr.source === 'online') {
+          await loadTrackByIndex(list, idx, { autoAdvanceOnFail: opts?.autoAdvanceOnFail, forceRefresh: true });
+          return;
+        }
+        if (opts?.autoAdvanceOnFail && consecutiveErrorsRef.current < 3 && list.length > 1) {
+          consecutiveErrorsRef.current += 1;
+          setStreamError(`${msg} Saltando a la siguiente...`);
+          const nextIdx = (idx + 1) % list.length;
+          await loadTrackByIndex(list, nextIdx, { autoAdvanceOnFail: true });
           return;
         }
         setPlaying(false);
-        return;
-      } else {
-        setPlaying(false);
+        setStreamError(msg);
+      };
+
+      if (!resolved.ok || !resolved.proxyUrl) {
+        await handleFailure(resolved.errorMessage ?? 'Stream no disponible.');
         return;
       }
+
+      try {
+        await studioEngine.playUrl(
+          resolved.proxyUrl,
+          stateRef.current.settings.eq,
+          tr.kind === 'LIVE',
+          stateRef.current.settings.crossfadeSec,
+        );
+        if (loadSeqRef.current !== seq) return;
+        consecutiveErrorsRef.current = 0;
+        retriedTrackIdRef.current = null;
+        setStreamError(null);
+        setPlaying(true);
+      } catch (err) {
+        if (loadSeqRef.current !== seq) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        await handleFailure('Error al iniciar la reproducción de audio.');
+      }
+    },
+    [],
+  );
+
+  const nextTrack = useCallback(
+    async (fromEnded = false) => {
+      const { queue: q, queueIndex: i, repeat: rep, shuffle: shuf, settings: s } = stateRef.current;
+      if (q.length === 0) return;
+      if (rep === 'ONE') {
+        studioEngine.seekTo(0);
+        setPositionMs(0);
+        positionMsRef.current = 0;
+        await studioEngine.play(s.eq);
+        setPlaying(true);
+        return;
+      }
+      let nextIdx = i + 1;
+      if (shuf && q.length > 1) {
+        nextIdx = Math.floor(Math.random() * q.length);
+        if (nextIdx === i) nextIdx = (i + 1) % q.length;
+      } else if (nextIdx >= q.length) {
+        if (rep === 'ALL') nextIdx = 0;
+        else if (s.autoplay) {
+          const current = q[i];
+          let extra: KordaTrack[] = [];
+          try {
+            extra =
+              current?.source === 'online'
+                ? await window.korda.catalog.radio(current.providerKey)
+                : await window.korda.catalog.radarMix();
+          } catch {
+            extra = [];
+          }
+          if (extra.length === 0) {
+            try {
+              extra = await window.korda.catalog.radarMix();
+            } catch {
+              extra = [];
+            }
+          }
+          if (extra.length === 0 && current?.artistDisplay) {
+            try {
+              extra = (await window.korda.catalog.search(current.artistDisplay)).tracks;
+            } catch {
+              extra = [];
+            }
+          }
+          const fresh = extra.filter((t) => !q.some((x) => x.id === t.id)).slice(0, 12);
+          if (fresh.length > 0) {
+            const merged = [...q, ...fresh];
+            await loadTrackByIndex(merged, q.length, { autoAdvanceOnFail: true });
+            return;
+          }
+          setPlaying(false);
+          return;
+        } else {
+          setPlaying(false);
+          return;
+        }
+      }
+      await loadTrackByIndex(q, nextIdx, { autoAdvanceOnFail: fromEnded });
+    },
+    [loadTrackByIndex],
+  );
+
+  nextTrackRef.current = nextTrack;
+  handleEngineErrorRef.current = () => {
+    const { queue: q, queueIndex: i } = stateRef.current;
+    const current = q[i];
+    if (!current) return;
+    if (durationMsRef.current > 0 && positionMsRef.current >= durationMsRef.current - 2500) {
+      void nextTrackRef.current(true);
+      return;
     }
-    await loadTrackByIndex(q, nextIdx);
-  }, [loadTrackByIndex]);
+    if (retriedTrackIdRef.current !== current.id && current.source === 'online') {
+      retriedTrackIdRef.current = current.id;
+      void loadTrackByIndex(q, i, { forceRefresh: true, autoAdvanceOnFail: true });
+      return;
+    }
+    if (q.length > 1) {
+      void nextTrackRef.current(true);
+    } else {
+      setPlaying(false);
+      setStreamError('Error en el flujo de audio de esta pista.');
+    }
+  };
 
   const previousTrack = useCallback(async () => {
     const { queue: q, queueIndex: i } = stateRef.current;
     if (q.length === 0) return;
-    if (positionMs > 3000) {
+    if (positionMsRef.current > 3000) {
       studioEngine.seekTo(0);
       setPositionMs(0);
+      positionMsRef.current = 0;
       return;
     }
     const prevIdx = i > 0 ? i - 1 : q.length - 1;
     await loadTrackByIndex(q, prevIdx);
-  }, [loadTrackByIndex, positionMs]);
+  }, [loadTrackByIndex]);
 
   const togglePlayPause = useCallback(() => {
     if (playing) {
@@ -206,12 +312,19 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     studioEngine.setCallbacks({
       onTime: (pos, dur) => {
         setPositionMs(pos);
-        if (dur > 0) setDurationMs(dur);
+        positionMsRef.current = pos;
+        if (dur > 0) {
+          setDurationMs(dur);
+          durationMsRef.current = dur;
+        }
       },
       onPlayState: (p) => setPlaying(p),
-      onEnded: () => void nextTrack(),
+      onEnded: () => void nextTrackRef.current(true),
+      onError: (reason) => handleEngineErrorRef.current(reason),
     });
+  }, []);
 
+  useEffect(() => {
     void (async () => {
       const [boot, ver] = await Promise.all([window.korda.bootstrap(), window.korda.app.version()]);
       setAppVersion(ver);
@@ -227,7 +340,8 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setReady(true);
       void refreshRadar();
     })();
-  }, [nextTrack, refreshRadar]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return window.korda.onMediaKey((action) => {

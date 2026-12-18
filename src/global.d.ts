@@ -55,7 +55,7 @@ export interface KordaBridge {
     playlist: (id: string) => Promise<KordaTrack[]>;
     radio: (videoId: string) => Promise<KordaTrack[]>;
     liveStations: () => Promise<KordaTrack[]>;
-    resolveStream: (track: KordaTrack) => Promise<StreamResolution>;
+    resolveStream: (track: KordaTrack, opts?: { forceRefresh?: boolean }) => Promise<StreamResolution>;
   };
   taste: {
     recordPlay: (track: KordaTrack) => Promise<{ history: KordaHistoryEntry[]; tasteArtists: KordaTasteArtist[] }>;
