@@ -56,6 +56,10 @@ export class AudioProxyServer {
     return `http://127.0.0.1:${this.port}/remote/${encodeURIComponent(videoId)}`;
   }
 
+  offlineStreamUrl(trackId: string): string {
+    return `http://127.0.0.1:${this.port}/offline/${encodeURIComponent(trackId)}`;
+  }
+
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Range');
@@ -76,6 +80,18 @@ export class AudioProxyServer {
         return;
       }
       this.serveFile(track.localPath, req, res);
+      return;
+    }
+
+    if (urlPath.startsWith('/offline/')) {
+      const trackId = decodeURIComponent(urlPath.slice('/offline/'.length));
+      const hit = this.store.getOfflineFile(trackId);
+      if (!hit || !fs.existsSync(hit.filePath)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      this.serveFile(hit.filePath, req, res, hit.mimeType);
       return;
     }
 
@@ -106,11 +122,11 @@ export class AudioProxyServer {
     res.end();
   }
 
-  private serveFile(filePath: string, req: http.IncomingMessage, res: http.ServerResponse): void {
+  private serveFile(filePath: string, req: http.IncomingMessage, res: http.ServerResponse, overrideMime?: string): void {
     const stat = fs.statSync(filePath);
     const total = stat.size;
     const rangeHeader = req.headers.range;
-    const mime = mimeForExt(filePath);
+    const mime = overrideMime || mimeForExt(filePath);
 
     if (rangeHeader) {
       const m = /bytes=(\d+)-(\d*)/.exec(rangeHeader);

@@ -3,6 +3,8 @@ import {
   DEFAULT_KORDA_SETTINGS,
   resolveTrackArtwork,
   type KordaEqConfig,
+  type KordaListeningStats,
+  type KordaOfflineEntry,
   type KordaPlaylist,
   type KordaSettings,
   type KordaShelf,
@@ -16,6 +18,7 @@ import { studioEngine } from '../audio/studioEngine';
 import { KORDA_SKINS, type KordaSkin } from '../theme/skins';
 
 export type RepeatMode = 'OFF' | 'ALL' | 'ONE';
+export type SleepTimerMode = 'OFF' | 'END_OF_TRACK' | 'MINUTES';
 
 interface KordaContextValue {
   ready: boolean;
@@ -28,6 +31,11 @@ interface KordaContextValue {
   playlists: KordaPlaylist[];
   tasteArtists: KordaTasteArtist[];
   recentSearches: string[];
+  offlineTracks: KordaOfflineEntry[];
+  offlineSavingId: string | null;
+  stats: KordaListeningStats;
+  sleepMode: SleepTimerMode;
+  sleepRemainingSec: number;
   radarShelves: KordaShelf[];
   radarLoading: boolean;
   queue: KordaTrack[];
@@ -61,7 +69,17 @@ interface KordaContextValue {
   isArtistFollowed: (artist: { id?: string; name: string }) => boolean;
   createPlaylist: (title: string, tracks: KordaTrack[]) => Promise<void>;
   addToPlaylist: (playlistId: string, track: KordaTrack) => Promise<void>;
+  renamePlaylist: (playlistId: string, title: string) => Promise<void>;
+  removeTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
   deletePlaylist: (playlistId: string) => Promise<void>;
+  clearRecentSearches: () => Promise<void>;
+  recordSearch: (q: string) => Promise<void>;
+  isOffline: (trackId: string) => boolean;
+  saveOffline: (track: KordaTrack) => Promise<{ ok: boolean; errorMessage?: string }>;
+  removeOffline: (trackId: string) => Promise<void>;
+  setSleepTimer: (mode: 'OFF' | 'END_OF_TRACK' | number) => void;
+  exportBackup: () => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
+  importBackup: () => Promise<{ ok: boolean; canceled?: boolean; likedCount?: number; playlistCount?: number; error?: string }>;
   addFolder: () => Promise<void>;
   removeFolder: (folder: string) => Promise<void>;
   updateSettings: (patch: Partial<KordaSettings>) => Promise<void>;
@@ -83,6 +101,11 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [playlists, setPlaylists] = useState<KordaPlaylist[]>([]);
   const [tasteArtists, setTasteArtists] = useState<KordaTasteArtist[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [offlineTracks, setOfflineTracks] = useState<KordaOfflineEntry[]>([]);
+  const [offlineSavingId, setOfflineSavingId] = useState<string | null>(null);
+  const [stats, setStats] = useState<KordaListeningStats>({ totalPlays: 0, totalListeningMs: 0, topTracks: [] });
+  const [sleepMode, setSleepMode] = useState<SleepTimerMode>('OFF');
+  const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
   const [radarShelves, setRadarShelves] = useState<KordaShelf[]>([]);
   const [radarLoading, setRadarLoading] = useState(false);
 
@@ -107,6 +130,9 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const durationMsRef = useRef(0);
   positionMsRef.current = positionMs;
   durationMsRef.current = durationMs;
+  const sleepModeRef = useRef<SleepTimerMode>('OFF');
+  sleepModeRef.current = sleepMode;
+  const crossfadeSeqRef = useRef(-1);
   const nextTrackRef = useRef<(fromEnded?: boolean) => Promise<void>>(async () => {});
   const handleEngineErrorRef = useRef<(reason: string) => void>(() => {});
 
@@ -218,6 +244,14 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const nextTrack = useCallback(
     async (fromEnded = false) => {
+      if (fromEnded && sleepModeRef.current === 'END_OF_TRACK') {
+        studioEngine.pause();
+        studioEngine.setFadeFactor(1);
+        setPlaying(false);
+        setSleepMode('OFF');
+        setSleepRemainingSec(0);
+        return;
+      }
       const { queue: q, queueIndex: i, repeat: rep, shuffle: shuf, settings: s } = stateRef.current;
       if (q.length === 0) return;
       if (rep === 'ONE') {
@@ -341,6 +375,18 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setDurationMs(dur);
           durationMsRef.current = dur;
         }
+        const cfSec = stateRef.current.settings.crossfadeSec || 0;
+        if (
+          cfSec > 0 &&
+          dur > (cfSec + 4) * 1000 &&
+          dur - pos <= cfSec * 1000 &&
+          stateRef.current.repeat !== 'ONE' &&
+          sleepModeRef.current !== 'END_OF_TRACK' &&
+          crossfadeSeqRef.current !== loadSeqRef.current
+        ) {
+          crossfadeSeqRef.current = loadSeqRef.current;
+          void nextTrackRef.current(true);
+        }
       },
       onPlayState: (p) => setPlaying(p),
       onEnded: () => void nextTrackRef.current(true),
@@ -371,6 +417,8 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPlaylists(boot.playlists);
       setTasteArtists(boot.tasteArtists);
       setRecentSearches(boot.recentSearches);
+      setOfflineTracks(boot.offlineTracks ?? []);
+      setStats(boot.stats ?? { totalPlays: 0, totalListeningMs: 0, topTracks: [] });
       studioEngine.applyEq(boot.settings.eq);
       studioEngine.setVolume(volume);
       setReady(true);
@@ -378,6 +426,42 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Listening time tracker (every 15s while playing)
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => {
+      void window.korda.stats.recordListening(15_000).then((updated) => {
+        if (updated) setStats(updated);
+      });
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [playing]);
+
+  // Sleep Timer countdown with smooth 10s fade-out
+  useEffect(() => {
+    if (sleepMode !== 'MINUTES') {
+      studioEngine.setFadeFactor(1);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        const next = Math.max(0, prev - 1);
+        if (next === 0) {
+          studioEngine.pause();
+          studioEngine.setFadeFactor(1);
+          setPlaying(false);
+          setSleepMode('OFF');
+          return 0;
+        }
+        if (next <= 10) {
+          studioEngine.setFadeFactor(next / 10);
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepMode]);
 
   useEffect(() => {
     return window.korda.onMediaKey((action) => {
@@ -475,6 +559,11 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         playlists,
         tasteArtists,
         recentSearches,
+        offlineTracks,
+        offlineSavingId,
+        stats,
+        sleepMode,
+        sleepRemainingSec,
         radarShelves,
         radarLoading,
         queue,
@@ -575,8 +664,63 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addToPlaylist: async (playlistId, track) => {
           setPlaylists(await window.korda.taste.addToPlaylist(playlistId, track));
         },
+        renamePlaylist: async (playlistId, title) => {
+          setPlaylists(await window.korda.taste.renamePlaylist(playlistId, title));
+        },
+        removeTrackFromPlaylist: async (playlistId, trackId) => {
+          setPlaylists(await window.korda.taste.removeFromPlaylist(playlistId, trackId));
+        },
         deletePlaylist: async (playlistId) => {
           setPlaylists(await window.korda.taste.deletePlaylist(playlistId));
+        },
+        clearRecentSearches: async () => {
+          setRecentSearches(await window.korda.taste.clearSearches());
+        },
+        recordSearch: async (q) => {
+          setRecentSearches(await window.korda.taste.recordSearch(q));
+        },
+        isOffline: (trackId) => offlineTracks.some((o) => o.track.id === trackId),
+        saveOffline: async (track) => {
+          setOfflineSavingId(track.id);
+          try {
+            const res = await window.korda.offline.save(track);
+            setOfflineTracks(res.offlineTracks);
+            return { ok: res.ok, errorMessage: res.errorMessage };
+          } finally {
+            setOfflineSavingId(null);
+          }
+        },
+        removeOffline: async (trackId) => {
+          setOfflineTracks(await window.korda.offline.remove(trackId));
+        },
+        setSleepTimer: (mode) => {
+          studioEngine.setFadeFactor(1);
+          if (mode === 'OFF') {
+            setSleepMode('OFF');
+            setSleepRemainingSec(0);
+          } else if (mode === 'END_OF_TRACK') {
+            setSleepMode('END_OF_TRACK');
+            setSleepRemainingSec(0);
+          } else {
+            setSleepMode('MINUTES');
+            setSleepRemainingSec(Math.max(1, Math.round(mode * 60)));
+          }
+        },
+        exportBackup: () => window.korda.backup.exportFile(),
+        importBackup: async () => {
+          const res = await window.korda.backup.importFile();
+          if (res.ok) {
+            const boot = await window.korda.bootstrap();
+            setSettings(boot.settings);
+            setLikedTracks(boot.likedTracks);
+            setPlaylists(boot.playlists);
+            setTasteArtists(boot.tasteArtists);
+            setRecentSearches(boot.recentSearches);
+            setStats(boot.stats ?? { totalPlays: 0, totalListeningMs: 0, topTracks: [] });
+            studioEngine.applyEq(boot.settings.eq);
+            void refreshRadar();
+          }
+          return res;
         },
         addFolder: async () => {
           const dir = await window.korda.dialogs.pickFolder();

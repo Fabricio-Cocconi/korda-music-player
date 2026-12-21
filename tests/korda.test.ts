@@ -354,4 +354,65 @@ describe('KORDA Core, DSP & Persistence', () => {
     expect(active.some((v) => v > 0.35)).toBe(true);
     expect(DEFAULT_KORDA_SETTINGS.wallpaperMode).toBe('ARTWORK');
   });
+
+  it('supports playlist rename/remove, listening stats, offline cache Range proxy, and backup export/import merge', async () => {
+    const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'korda-v140-a-'));
+    const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'korda-v140-b-'));
+    try {
+      const storeA = new KordaStore(tmpA);
+      const track1 = {
+        id: 'online|vidAAA',
+        source: 'online' as const,
+        providerKey: 'vidAAA',
+        environment: 'ONLINE' as const,
+        title: 'Track One',
+        artists: [{ id: 'online|UC1', name: 'Artist One' }],
+        artistDisplay: 'Artist One',
+        kind: 'SONG' as const,
+      };
+      const track2 = { ...track1, id: 'online|vidBBB', providerKey: 'vidBBB', title: 'Track Two' };
+
+      storeA.createOrAddPlaylist('Old Name', [track1, track2]);
+      const plId = storeA.getPlaylists()[0].id;
+      storeA.renamePlaylist(plId, 'Renamed Mix');
+      expect(storeA.getPlaylists()[0].title).toBe('Renamed Mix');
+      storeA.removeTrackFromPlaylist(plId, track1.id);
+      expect(storeA.getPlaylists()[0].tracks.map((t) => t.id)).toEqual([track2.id]);
+
+      storeA.toggleLike(track1);
+      storeA.recordPlay(track1);
+      storeA.recordPlay(track1);
+      storeA.recordListeningMs(65_000);
+      expect(storeA.getStats().totalPlays).toBe(2);
+      expect(storeA.getStats().totalListeningMs).toBe(65_000);
+      expect(storeA.getStats().topTracks[0].plays).toBe(2);
+
+      const audioBuf = Buffer.alloc(2048, 0x55);
+      storeA.saveOfflineBuffer(track1, audioBuf, 'audio/mp4');
+      expect(storeA.getOfflineTracks().length).toBe(1);
+      expect(storeA.getOfflineFile(track1.id)?.mimeType).toBe('audio/mp4');
+
+      const mockResolver = { resolve: async () => null } as unknown as StreamResolver;
+      const proxy = new AudioProxyServer(mockResolver, storeA);
+      await proxy.start();
+      const offRes = await fetch(proxy.offlineStreamUrl(track1.id), { headers: { Range: 'bytes=0-255' } });
+      expect(offRes.status).toBe(206);
+      expect((await offRes.arrayBuffer()).byteLength).toBe(256);
+      await proxy.stop();
+
+      const backupJson = storeA.exportBackupJson();
+      const storeB = new KordaStore(tmpB);
+      const imp = storeB.importBackupJson(backupJson);
+      expect(imp.ok).toBe(true);
+      expect(storeB.getLikedTracks().map((t) => t.id)).toContain(track1.id);
+      expect(storeB.getPlaylists().map((p) => p.title)).toContain('Renamed Mix');
+      expect(storeB.getStats().totalPlays).toBe(2);
+
+      storeA.removeOfflineTrack(track1.id);
+      expect(storeA.getOfflineFile(track1.id)).toBeNull();
+    } finally {
+      fs.rmSync(tmpA, { recursive: true, force: true });
+      fs.rmSync(tmpB, { recursive: true, force: true });
+    }
+  });
 });

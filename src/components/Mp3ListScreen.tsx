@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Trash2 } from 'lucide-react';
 import type { KordaSkin } from '../theme/skins';
 
 export interface Mp3Row {
@@ -11,6 +11,8 @@ export interface Mp3Row {
   roundArt?: boolean;
   chevron?: boolean;
   onSelect: () => void;
+  onMore?: () => void;
+  onRemove?: () => void;
 }
 
 interface Mp3ListScreenProps {
@@ -107,9 +109,61 @@ export const Mp3ListScreen: React.FC<Mp3ListScreenProps> = ({
                 )}
               </div>
               {row.trailing && (
-                <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 10.5, color: focused ? skin.accent : skin.screenMuted }}>
+                <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 10.5, color: focused ? skin.accent : skin.screenMuted, flexShrink: 0 }}>
                   {row.trailing}
                 </span>
+              )}
+              {row.onMore && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    row.onMore?.();
+                  }}
+                  aria-label="Más opciones"
+                  title="Más opciones"
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 7,
+                    border: 'none',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: focused ? skin.accent : skin.screenMuted,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <MoreHorizontal size={14} />
+                </button>
+              )}
+              {row.onRemove && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    row.onRemove?.();
+                  }}
+                  aria-label="Quitar"
+                  title="Quitar"
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 7,
+                    border: 'none',
+                    background: 'rgba(255,255,255,0.05)',
+                    color: skin.screenMuted,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
               )}
               {row.chevron && <ChevronRight size={15} color={focused ? skin.accent : skin.screenMuted} />}
             </div>

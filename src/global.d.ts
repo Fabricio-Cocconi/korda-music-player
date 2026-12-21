@@ -2,6 +2,8 @@ import type {
   KordaAlbum,
   KordaArtistDetail,
   KordaHistoryEntry,
+  KordaListeningStats,
+  KordaOfflineEntry,
   KordaPlaylist,
   KordaSearchResults,
   KordaSettings,
@@ -24,6 +26,8 @@ export interface KordaBootstrap {
   tasteArtists: KordaTasteArtist[];
   history: KordaHistoryEntry[];
   recentSearches: string[];
+  offlineTracks: KordaOfflineEntry[];
+  stats: KordaListeningStats;
 }
 
 export interface KordaBridge {
@@ -62,9 +66,23 @@ export interface KordaBridge {
     toggleLike: (track: KordaTrack) => Promise<{ likedTracks: KordaTrack[]; tasteArtists: KordaTasteArtist[] }>;
     toggleFollowArtist: (artist: { id?: string; name: string; artworkUrl?: string }) => Promise<KordaTasteArtist[]>;
     recordSearch: (q: string) => Promise<string[]>;
+    clearSearches: () => Promise<string[]>;
     createPlaylist: (title: string, tracks: KordaTrack[]) => Promise<KordaPlaylist[]>;
     addToPlaylist: (playlistId: string, track: KordaTrack) => Promise<KordaPlaylist[]>;
+    renamePlaylist: (playlistId: string, title: string) => Promise<KordaPlaylist[]>;
+    removeFromPlaylist: (playlistId: string, trackId: string) => Promise<KordaPlaylist[]>;
     deletePlaylist: (playlistId: string) => Promise<KordaPlaylist[]>;
+  };
+  stats: {
+    recordListening: (deltaMs: number) => Promise<KordaListeningStats>;
+  };
+  offline: {
+    save: (track: KordaTrack) => Promise<{ ok: boolean; offlineTracks: KordaOfflineEntry[]; errorMessage?: string }>;
+    remove: (trackId: string) => Promise<KordaOfflineEntry[]>;
+  };
+  backup: {
+    exportFile: () => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
+    importFile: () => Promise<{ ok: boolean; canceled?: boolean; likedCount?: number; playlistCount?: number; error?: string }>;
   };
   lyrics: {
     lookup: (req: {

@@ -1,6 +1,10 @@
 import {
   DEFAULT_KORDA_SETTINGS,
+  parseKordaBackupJson,
+  type KordaBackupPayload,
   type KordaHistoryEntry,
+  type KordaListeningStats,
+  type KordaOfflineEntry,
   type KordaPlaylist,
   type KordaSettings,
   type KordaShelf,
@@ -22,6 +26,8 @@ interface AndroidHostBridge {
   openExternal?: (url: string) => void;
   setCanGoBack?: (can: boolean) => void;
   pickAudioFiles?: (cbId: string) => void;
+  exportBackupFile?: (cbId: string, fileName: string, json: string) => void;
+  importBackupFile?: (cbId: string) => void;
 }
 
 interface MobilePersistedState {
@@ -32,6 +38,8 @@ interface MobilePersistedState {
   tasteArtists: KordaTasteArtist[];
   history: KordaHistoryEntry[];
   recentSearches: string[];
+  offlineTracks: KordaOfflineEntry[];
+  stats: KordaListeningStats;
   settings: KordaSettings;
 }
 
@@ -200,6 +208,8 @@ function loadMobileState(host?: AndroidHostBridge): MobilePersistedState {
     tasteArtists: [],
     history: [],
     recentSearches: [],
+    offlineTracks: [],
+    stats: { totalPlays: 0, totalListeningMs: 0, topTracks: [] },
     settings: { ...DEFAULT_KORDA_SETTINGS },
   };
   try {
@@ -214,6 +224,12 @@ function loadMobileState(host?: AndroidHostBridge): MobilePersistedState {
       tasteArtists: Array.isArray(parsed.tasteArtists) ? parsed.tasteArtists : [],
       history: Array.isArray(parsed.history) ? parsed.history : [],
       recentSearches: Array.isArray(parsed.recentSearches) ? parsed.recentSearches : [],
+      offlineTracks: Array.isArray(parsed.offlineTracks) ? parsed.offlineTracks : [],
+      stats: {
+        totalPlays: Number(parsed.stats?.totalPlays) || 0,
+        totalListeningMs: Number(parsed.stats?.totalListeningMs) || 0,
+        topTracks: Array.isArray(parsed.stats?.topTracks) ? parsed.stats!.topTracks : [],
+      },
       settings: {
         ...DEFAULT_KORDA_SETTINGS,
         ...(parsed.settings ?? {}),
@@ -300,6 +316,9 @@ export function installKordaMobileBridgeIfNeeded(): void {
   };
 
   const pendingPickers = new Map<string, (tracks: KordaTrack[]) => void>();
+  const pendingBackupExports = new Map<string, (res: { ok: boolean; canceled?: boolean }) => void>();
+  const pendingBackupImports = new Map<string, (res: { text: string | null; canceled: boolean }) => void>();
+
   (window as unknown as { __kordaOnFilesPicked?: (id: string, json: string) => void }).__kordaOnFilesPicked = (
     id: string,
     json: string,
@@ -313,6 +332,26 @@ export function installKordaMobileBridgeIfNeeded(): void {
     } catch {
       resolverFn([]);
     }
+  };
+
+  (window as unknown as { __kordaOnBackupExport?: (id: string, ok: boolean, canceled: boolean) => void }).__kordaOnBackupExport = (
+    id: string,
+    ok: boolean,
+    canceled: boolean,
+  ) => {
+    const fn = pendingBackupExports.get(id);
+    pendingBackupExports.delete(id);
+    fn?.({ ok, canceled });
+  };
+
+  (window as unknown as { __kordaOnBackupImport?: (id: string, text: string | null, canceled: boolean) => void }).__kordaOnBackupImport = (
+    id: string,
+    text: string | null,
+    canceled: boolean,
+  ) => {
+    const fn = pendingBackupImports.get(id);
+    pendingBackupImports.delete(id);
+    fn?.({ text, canceled });
   };
 
   (window as unknown as { __kordaAndroidBack?: () => void }).__kordaAndroidBack = () => {
@@ -337,7 +376,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       if (!updateTriggered) {
         updateTriggered = true;
         window.setTimeout(() => {
-          void checkForUpdates('1.3.0', { platform: 'android', httpFetch }).then((info) => {
+          void checkForUpdates('1.4.0', { platform: 'android', httpFetch }).then((info) => {
             if (info.hasUpdate) updateListeners.forEach((cb) => cb(info));
           });
         }, 4500);
@@ -352,6 +391,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
         tasteArtists: sortedArtists(),
         history: state.history,
         recentSearches: state.recentSearches,
+        offlineTracks: state.offlineTracks,
+        stats: state.stats,
       };
     },
     window: {
@@ -499,6 +540,15 @@ export function installKordaMobileBridgeIfNeeded(): void {
         track: KordaTrack,
         opts?: { forceRefresh?: boolean; preferAac?: boolean },
       ): Promise<StreamResolution> => {
+        const offlineEntry = state.offlineTracks.find((o) => o.track.id === track.id);
+        if (offlineEntry && host) {
+          return {
+            ok: true,
+            proxyUrl: `/stream/offline/${encodeURIComponent(track.providerKey)}?t=${Date.now()}`,
+            mimeType: offlineEntry.mimeType,
+            quality: track.quality,
+          };
+        }
         if (track.source === 'local') {
           if (track.providerKey.startsWith('korda-tape-')) {
             return {
@@ -557,7 +607,18 @@ export function installKordaMobileBridgeIfNeeded(): void {
     },
     taste: {
       recordPlay: async (track: KordaTrack) => {
-        state.history = [{ track, playedAt: Date.now() }, ...state.history.filter((h) => h.track.id !== track.id)].slice(0, 60);
+        const now = Date.now();
+        state.history = [{ track, playedAt: now }, ...state.history.filter((h) => h.track.id !== track.id)].slice(0, 60);
+        state.stats.totalPlays += 1;
+        const st = state.stats.topTracks.find((s) => s.track.id === track.id);
+        if (st) {
+          st.plays += 1;
+          st.lastPlayedAt = now;
+          st.track = track;
+        } else {
+          state.stats.topTracks.push({ track, plays: 1, lastPlayedAt: now });
+        }
+        state.stats.topTracks = state.stats.topTracks.sort((a, b) => b.plays - a.plays).slice(0, 40);
         if (track.source === 'online') {
           const primary = track.artists[0];
           const name = primary?.name ?? track.artistDisplay.split(',')[0]?.trim() ?? '';
@@ -611,6 +672,11 @@ export function installKordaMobileBridgeIfNeeded(): void {
         persist();
         return state.recentSearches;
       },
+      clearSearches: async () => {
+        state.recentSearches = [];
+        persist();
+        return state.recentSearches;
+      },
       createPlaylist: async (title: string, tracks: KordaTrack[]) => {
         const existing = state.playlists.find((p) => p.title.toLowerCase() === title.trim().toLowerCase());
         if (existing) {
@@ -640,10 +706,202 @@ export function installKordaMobileBridgeIfNeeded(): void {
         }
         return [...state.playlists];
       },
+      renamePlaylist: async (playlistId: string, title: string) => {
+        const clean = title.trim();
+        const pl = state.playlists.find((p) => p.id === playlistId);
+        if (pl && clean) {
+          pl.title = clean;
+          persist();
+        }
+        return [...state.playlists];
+      },
+      removeFromPlaylist: async (playlistId: string, trackId: string) => {
+        const pl = state.playlists.find((p) => p.id === playlistId);
+        if (pl) {
+          pl.tracks = pl.tracks.filter((t) => t.id !== trackId);
+          pl.artworkUrl = pl.tracks[0]?.artworkUrl;
+          persist();
+        }
+        return [...state.playlists];
+      },
       deletePlaylist: async (playlistId: string) => {
         state.playlists = state.playlists.filter((p) => p.id !== playlistId);
         persist();
         return [...state.playlists];
+      },
+    },
+    stats: {
+      recordListening: async (deltaMs: number) => {
+        const safe = Math.max(0, Math.min(120_000, Math.round(deltaMs)));
+        if (safe > 0) {
+          state.stats.totalListeningMs += safe;
+          persist();
+        }
+        return { ...state.stats, topTracks: [...state.stats.topTracks] };
+      },
+    },
+    offline: {
+      save: async (track: KordaTrack) => {
+        if (!host) {
+          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: 'Modo offline disponible en la app instalada.' };
+        }
+        const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, { preferAac: true });
+        if (!hit) {
+          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: 'No se pudo resolver audio para descargar.' };
+        }
+        const res = await globalThis.fetch('/api/offline-save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Korda-Token': token },
+          body: JSON.stringify({
+            key: track.providerKey,
+            url: hit.stream.url,
+            userAgent: hit.stream.userAgent,
+            mimeType: hit.stream.mimeType,
+          }),
+        });
+        const payload = (await res.json()) as { ok?: boolean; sizeBytes?: number; mimeType?: string; error?: string };
+        if (!payload.ok) {
+          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: payload.error ?? 'Error al guardar offline.' };
+        }
+        const entry: KordaOfflineEntry = {
+          track,
+          savedAt: Date.now(),
+          sizeBytes: payload.sizeBytes ?? 0,
+          mimeType: payload.mimeType ?? hit.stream.mimeType,
+        };
+        state.offlineTracks = [entry, ...state.offlineTracks.filter((o) => o.track.id !== track.id)];
+        persist();
+        return { ok: true, offlineTracks: [...state.offlineTracks] };
+      },
+      remove: async (trackId: string) => {
+        const hit = state.offlineTracks.find((o) => o.track.id === trackId);
+        if (hit && host) {
+          try {
+            await globalThis.fetch('/api/offline-delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Korda-Token': token },
+              body: JSON.stringify({ key: hit.track.providerKey }),
+            });
+          } catch {
+            // ignore delete failure
+          }
+        }
+        state.offlineTracks = state.offlineTracks.filter((o) => o.track.id !== trackId);
+        persist();
+        return [...state.offlineTracks];
+      },
+    },
+    backup: {
+      exportFile: async () => {
+        const payload: KordaBackupPayload = {
+          version: 1,
+          exportedAt: Date.now(),
+          likedTracks: state.likedTracks,
+          playlists: state.playlists,
+          tasteArtists: state.tasteArtists,
+          recentSearches: state.recentSearches,
+          settings: state.settings,
+          stats: state.stats,
+        };
+        const json = JSON.stringify(payload, null, 2);
+        const fileName = `korda-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        if (host?.exportBackupFile) {
+          const cbId = `bkp-exp-${Date.now()}`;
+          const res = await new Promise<{ ok: boolean; canceled?: boolean }>((resolve) => {
+            pendingBackupExports.set(cbId, resolve);
+            host.exportBackupFile!(cbId, fileName, json);
+          });
+          return res.ok ? { ok: true, path: fileName } : { ok: false, canceled: res.canceled, error: res.canceled ? undefined : 'Error al guardar archivo.' };
+        }
+        try {
+          const blob = new Blob([json], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          a.click();
+          URL.revokeObjectURL(url);
+          return { ok: true, path: fileName };
+        } catch {
+          return { ok: false, error: 'No se pudo exportar.' };
+        }
+      },
+      importFile: async () => {
+        let raw: string | null = null;
+        if (host?.importBackupFile) {
+          const cbId = `bkp-imp-${Date.now()}`;
+          const res = await new Promise<{ text: string | null; canceled: boolean }>((resolve) => {
+            pendingBackupImports.set(cbId, resolve);
+            host.importBackupFile!(cbId);
+          });
+          if (res.canceled) return { ok: false, canceled: true };
+          raw = res.text;
+        }
+        if (!raw) return { ok: false, error: 'No se pudo leer el archivo de respaldo.' };
+        const parsed = parseKordaBackupJson(raw);
+        if (!parsed) return { ok: false, error: 'Archivo de respaldo inválido.' };
+
+        const likedMap = new Map<string, KordaTrack>();
+        for (const tr of [...parsed.likedTracks, ...state.likedTracks]) {
+          if (tr?.id && !likedMap.has(tr.id)) likedMap.set(tr.id, tr);
+        }
+        state.likedTracks = Array.from(likedMap.values());
+
+        const plMap = new Map<string, KordaPlaylist>();
+        for (const pl of state.playlists) plMap.set(pl.id, pl);
+        for (const pl of parsed.playlists) {
+          if (!pl?.id) continue;
+          if (plMap.has(pl.id)) {
+            const cur = plMap.get(pl.id)!;
+            for (const t of pl.tracks ?? []) {
+              if (t?.id && !cur.tracks.some((x) => x.id === t.id)) cur.tracks.push(t);
+            }
+          } else {
+            plMap.set(pl.id, pl);
+          }
+        }
+        state.playlists = Array.from(plMap.values());
+
+        for (const art of parsed.tasteArtists) {
+          if (!art?.name) continue;
+          const hit = state.tasteArtists.find((a) => (art.id && a.id === art.id) || a.name.toLowerCase() === art.name.toLowerCase());
+          if (hit) {
+            hit.score = Math.max(hit.score, art.score);
+            hit.plays = Math.max(hit.plays, art.plays);
+            hit.followed = Boolean(hit.followed || art.followed);
+          } else {
+            state.tasteArtists.push(art);
+          }
+        }
+        state.tasteArtists = state.tasteArtists.sort((a, b) => b.score - a.score).slice(0, 60);
+        state.recentSearches = Array.from(new Set([...state.recentSearches, ...parsed.recentSearches].filter(Boolean))).slice(0, 12);
+
+        if (parsed.stats) {
+          state.stats.totalPlays = Math.max(state.stats.totalPlays, parsed.stats.totalPlays);
+          state.stats.totalListeningMs = Math.max(state.stats.totalListeningMs, parsed.stats.totalListeningMs);
+          const statMap = new Map(state.stats.topTracks.map((s) => [s.track.id, { ...s }]));
+          for (const s of parsed.stats.topTracks) {
+            if (!s?.track?.id) continue;
+            const prev = statMap.get(s.track.id);
+            if (prev) {
+              prev.plays = Math.max(prev.plays, s.plays);
+              prev.lastPlayedAt = Math.max(prev.lastPlayedAt, s.lastPlayedAt);
+            } else {
+              statMap.set(s.track.id, { ...s });
+            }
+          }
+          state.stats.topTracks = Array.from(statMap.values()).sort((a, b) => b.plays - a.plays).slice(0, 40);
+        }
+        if (parsed.settings) {
+          state.settings = {
+            ...state.settings,
+            ...parsed.settings,
+            eq: parsed.settings.eq ? { ...state.settings.eq, ...parsed.settings.eq } : state.settings.eq,
+          };
+        }
+        radarCache = null;
+        persist();
+        return { ok: true, likedCount: state.likedTracks.length, playlistCount: state.playlists.length };
       },
     },
     lyrics: {
@@ -651,8 +909,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
         fetchSyncedLyrics(req, httpFetch),
     },
     app: {
-      version: async () => '1.3.0',
-      checkUpdates: () => checkForUpdates('1.3.0', { platform: 'android', httpFetch }),
+      version: async () => '1.4.0',
+      checkUpdates: () => checkForUpdates('1.4.0', { platform: 'android', httpFetch }),
       openExternal: async (rawUrl: string) => {
         try {
           const parsed = new URL(rawUrl);

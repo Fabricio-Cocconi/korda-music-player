@@ -69,6 +69,7 @@ export class KordaStudioEngine {
   private orbitTimer: number | null = null;
   private orbitPhase = 0;
   private volumeValue = 0.85;
+  private fadeFactor = 1;
   private freqData = new Uint8Array(64);
   private waveL = new Float32Array(256);
   private waveR = new Float32Array(256);
@@ -433,11 +434,23 @@ export class KordaStudioEngine {
 
   setVolume(level: number): void {
     this.volumeValue = Math.max(0, Math.min(1, level));
+    const effective = Math.max(0, Math.min(1, this.volumeValue * this.fadeFactor));
     if (this.directAudio) {
-      this.directAudio.volume = this.volumeValue;
+      this.directAudio.volume = effective;
     }
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volumeValue, this.ctx.currentTime, 0.015);
+      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  setFadeFactor(factor: number): void {
+    this.fadeFactor = Math.max(0, Math.min(1, factor));
+    const effective = Math.max(0, Math.min(1, this.volumeValue * this.fadeFactor));
+    if (this.directAudio) {
+      this.directAudio.volume = effective;
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.05);
     }
   }
 

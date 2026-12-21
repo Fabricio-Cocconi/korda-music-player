@@ -4,8 +4,12 @@ import path from 'node:path';
 import { parseBuffer } from 'music-metadata';
 import {
   DEFAULT_KORDA_SETTINGS,
+  parseKordaBackupJson,
+  type KordaBackupPayload,
   type KordaCodec,
   type KordaHistoryEntry,
+  type KordaListeningStats,
+  type KordaOfflineEntry,
   type KordaPlaylist,
   type KordaSettings,
   type KordaShelf,
@@ -24,6 +28,8 @@ interface PersistedKordaState {
   tasteArtists: KordaTasteArtist[];
   history: KordaHistoryEntry[];
   recentSearches: string[];
+  offlineTracks: KordaOfflineEntry[];
+  stats: KordaListeningStats;
   settings: KordaSettings;
 }
 
@@ -122,6 +128,7 @@ export class KordaStore {
   private readonly statePath: string;
   private readonly artDir: string;
   private readonly demoDir: string;
+  private readonly offlineDir: string;
   private state: PersistedKordaState;
   private radarCache: { at: number; key: string; shelves: KordaShelf[] } | null = null;
 
@@ -129,13 +136,20 @@ export class KordaStore {
     this.statePath = path.join(userDataDir, 'korda-state.json');
     this.artDir = path.join(userDataDir, 'covers-cache');
     this.demoDir = path.join(userDataDir, 'studio-demos');
+    this.offlineDir = path.join(userDataDir, 'offline-cache');
     fs.mkdirSync(this.artDir, { recursive: true });
     fs.mkdirSync(this.demoDir, { recursive: true });
+    fs.mkdirSync(this.offlineDir, { recursive: true });
     this.state = this.loadState();
     this.ensureStudioDemoTracks();
   }
 
+  private offlineSafeName(trackId: string): string {
+    return crypto.createHash('sha1').update(trackId).digest('hex').slice(0, 18);
+  }
+
   private loadState(): PersistedKordaState {
+    const emptyStats: KordaListeningStats = { totalPlays: 0, totalListeningMs: 0, topTracks: [] };
     if (fs.existsSync(this.statePath)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PersistedKordaState>;
@@ -147,6 +161,12 @@ export class KordaStore {
           tasteArtists: parsed.tasteArtists ?? [],
           history: parsed.history ?? [],
           recentSearches: parsed.recentSearches ?? [],
+          offlineTracks: Array.isArray(parsed.offlineTracks) ? parsed.offlineTracks : [],
+          stats: {
+            totalPlays: Number(parsed.stats?.totalPlays) || 0,
+            totalListeningMs: Number(parsed.stats?.totalListeningMs) || 0,
+            topTracks: Array.isArray(parsed.stats?.topTracks) ? parsed.stats!.topTracks : [],
+          },
           settings: {
             ...DEFAULT_KORDA_SETTINGS,
             ...(parsed.settings ?? {}),
@@ -166,6 +186,8 @@ export class KordaStore {
       tasteArtists: [],
       history: [],
       recentSearches: [],
+      offlineTracks: [],
+      stats: emptyStats,
       settings: DEFAULT_KORDA_SETTINGS,
     };
   }
@@ -270,6 +292,159 @@ export class KordaStore {
     return this.state.recentSearches;
   }
 
+  clearRecentSearches(): string[] {
+    this.state.recentSearches = [];
+    this.save();
+    return this.state.recentSearches;
+  }
+
+  getStats(): KordaListeningStats {
+    return this.state.stats;
+  }
+
+  recordListeningMs(deltaMs: number): KordaListeningStats {
+    const safe = Math.max(0, Math.min(120_000, Math.round(deltaMs)));
+    if (safe > 0) {
+      this.state.stats.totalListeningMs += safe;
+      this.save();
+    }
+    return this.state.stats;
+  }
+
+  getOfflineTracks(): KordaOfflineEntry[] {
+    return this.state.offlineTracks;
+  }
+
+  getOfflineFile(trackId: string): { filePath: string; mimeType: string } | null {
+    const entry = this.state.offlineTracks.find((o) => o.track.id === trackId || o.track.providerKey === trackId);
+    if (!entry) return null;
+    const filePath = path.join(this.offlineDir, `${this.offlineSafeName(entry.track.id)}.bin`);
+    if (!fs.existsSync(filePath)) return null;
+    return { filePath, mimeType: entry.mimeType || 'audio/mp4' };
+  }
+
+  saveOfflineBuffer(track: KordaTrack, buf: Buffer, mimeType: string): KordaOfflineEntry[] {
+    fs.mkdirSync(this.offlineDir, { recursive: true });
+    const filePath = path.join(this.offlineDir, `${this.offlineSafeName(track.id)}.bin`);
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, filePath);
+    const entry: KordaOfflineEntry = {
+      track,
+      savedAt: Date.now(),
+      sizeBytes: buf.byteLength,
+      mimeType: mimeType || 'audio/mp4',
+    };
+    this.state.offlineTracks = [entry, ...this.state.offlineTracks.filter((o) => o.track.id !== track.id)];
+    this.save();
+    return this.state.offlineTracks;
+  }
+
+  removeOfflineTrack(trackId: string): KordaOfflineEntry[] {
+    const existing = this.state.offlineTracks.find((o) => o.track.id === trackId);
+    if (existing) {
+      const filePath = path.join(this.offlineDir, `${this.offlineSafeName(existing.track.id)}.bin`);
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // ignore unlink errors
+      }
+    }
+    this.state.offlineTracks = this.state.offlineTracks.filter((o) => o.track.id !== trackId);
+    this.save();
+    return this.state.offlineTracks;
+  }
+
+  exportBackupJson(): string {
+    const payload: KordaBackupPayload = {
+      version: 1,
+      exportedAt: Date.now(),
+      likedTracks: this.state.likedTracks,
+      playlists: this.state.playlists,
+      tasteArtists: this.state.tasteArtists,
+      recentSearches: this.state.recentSearches,
+      settings: this.state.settings,
+      stats: this.state.stats,
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  importBackupJson(raw: string): { ok: boolean; likedCount: number; playlistCount: number; error?: string } {
+    const payload = parseKordaBackupJson(raw);
+    if (!payload) {
+      return { ok: false, likedCount: 0, playlistCount: 0, error: 'Archivo de respaldo inválido.' };
+    }
+    const likedMap = new Map<string, KordaTrack>();
+    for (const tr of [...payload.likedTracks, ...this.state.likedTracks]) {
+      if (tr?.id && !likedMap.has(tr.id)) likedMap.set(tr.id, tr);
+    }
+    this.state.likedTracks = Array.from(likedMap.values());
+
+    const plMap = new Map<string, KordaPlaylist>();
+    for (const pl of this.state.playlists) plMap.set(pl.id, pl);
+    for (const pl of payload.playlists) {
+      if (!pl?.id) continue;
+      if (plMap.has(pl.id)) {
+        const cur = plMap.get(pl.id)!;
+        const merged = [...cur.tracks];
+        for (const t of pl.tracks ?? []) {
+          if (t?.id && !merged.some((x) => x.id === t.id)) merged.push(t);
+        }
+        cur.tracks = merged;
+      } else {
+        plMap.set(pl.id, pl);
+      }
+    }
+    this.state.playlists = Array.from(plMap.values());
+
+    for (const art of payload.tasteArtists) {
+      if (!art?.name) continue;
+      const hit = this.state.tasteArtists.find((a) => (art.id && a.id === art.id) || a.name.toLowerCase() === art.name.toLowerCase());
+      if (hit) {
+        hit.score = Math.max(hit.score, art.score);
+        hit.plays = Math.max(hit.plays, art.plays);
+        hit.followed = Boolean(hit.followed || art.followed);
+      } else {
+        this.state.tasteArtists.push(art);
+      }
+    }
+    this.state.tasteArtists = this.state.tasteArtists.sort((a, b) => b.score - a.score).slice(0, 60);
+
+    const searchSet = new Set<string>([...this.state.recentSearches, ...payload.recentSearches].filter(Boolean));
+    this.state.recentSearches = Array.from(searchSet).slice(0, 12);
+
+    if (payload.stats) {
+      this.state.stats.totalPlays = Math.max(this.state.stats.totalPlays, payload.stats.totalPlays);
+      this.state.stats.totalListeningMs = Math.max(this.state.stats.totalListeningMs, payload.stats.totalListeningMs);
+      const trackStatMap = new Map<string, { track: KordaTrack; plays: number; lastPlayedAt: number }>();
+      for (const st of [...this.state.stats.topTracks, ...payload.stats.topTracks]) {
+        if (!st?.track?.id) continue;
+        const prev = trackStatMap.get(st.track.id);
+        if (prev) {
+          prev.plays = Math.max(prev.plays, st.plays);
+          prev.lastPlayedAt = Math.max(prev.lastPlayedAt, st.lastPlayedAt);
+        } else {
+          trackStatMap.set(st.track.id, { ...st });
+        }
+      }
+      this.state.stats.topTracks = Array.from(trackStatMap.values())
+        .sort((a, b) => b.plays - a.plays)
+        .slice(0, 40);
+    }
+
+    if (payload.settings) {
+      this.state.settings = {
+        ...this.state.settings,
+        ...payload.settings,
+        eq: payload.settings.eq ? { ...this.state.settings.eq, ...payload.settings.eq } : this.state.settings.eq,
+      };
+    }
+
+    this.radarCache = null;
+    this.save();
+    return { ok: true, likedCount: this.state.likedTracks.length, playlistCount: this.state.playlists.length };
+  }
+
   private bumpArtist(name: string, id: string | undefined, artworkUrl: string | undefined, deltaScore: number, isPlay: boolean): void {
     const clean = name.trim();
     if (!clean || clean === 'Korda Studio Synth' || clean === 'Artista') return;
@@ -298,7 +473,20 @@ export class KordaStore {
   }
 
   recordPlay(track: KordaTrack): void {
-    this.state.history = [{ track, playedAt: Date.now() }, ...this.state.history.filter((h) => h.track.id !== track.id)].slice(0, 60);
+    const now = Date.now();
+    this.state.history = [{ track, playedAt: now }, ...this.state.history.filter((h) => h.track.id !== track.id)].slice(0, 60);
+    this.state.stats.totalPlays += 1;
+    const existingStat = this.state.stats.topTracks.find((s) => s.track.id === track.id);
+    if (existingStat) {
+      existingStat.plays += 1;
+      existingStat.lastPlayedAt = now;
+      existingStat.track = track;
+    } else {
+      this.state.stats.topTracks.push({ track, plays: 1, lastPlayedAt: now });
+    }
+    this.state.stats.topTracks = this.state.stats.topTracks
+      .sort((a, b) => b.plays - a.plays)
+      .slice(0, 40);
     if (track.source === 'online') {
       const primary = track.artists[0];
       const name = primary?.name ?? track.artistDisplay.split(',')[0]?.trim() ?? '';
@@ -372,6 +560,27 @@ export class KordaStore {
     if (pl && !pl.tracks.some((t) => t.id === track.id)) {
       pl.tracks.push(track);
       if (!pl.artworkUrl) pl.artworkUrl = track.artworkUrl;
+      this.save();
+    }
+    return this.state.playlists;
+  }
+
+  renamePlaylist(playlistId: string, newTitle: string): KordaPlaylist[] {
+    const clean = newTitle.trim();
+    if (!clean) return this.state.playlists;
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    if (pl) {
+      pl.title = clean;
+      this.save();
+    }
+    return this.state.playlists;
+  }
+
+  removeTrackFromPlaylist(playlistId: string, trackId: string): KordaPlaylist[] {
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    if (pl) {
+      pl.tracks = pl.tracks.filter((t) => t.id !== trackId);
+      pl.artworkUrl = pl.tracks[0]?.artworkUrl;
       this.save();
     }
     return this.state.playlists;

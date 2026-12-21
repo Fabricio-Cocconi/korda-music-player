@@ -42,6 +42,7 @@ class KordaLocalServer(private val context: Context) {
     private val pool: ExecutorService = Executors.newCachedThreadPool()
     private val remoteStreams = ConcurrentHashMap<String, StreamEntry>()
     private val localUris = ConcurrentHashMap<String, Uri>()
+    private val offlineDir: File = File(context.filesDir, "korda-offline").apply { mkdirs() }
     @Volatile
     private var running = false
 
@@ -115,6 +116,12 @@ class KordaLocalServer(private val context: Context) {
                     path == "/api/http" && method == "POST" -> handleApiHttp(headers, reqBody, output)
                     path == "/api/register-stream" && method == "POST" -> handleRegisterStream(headers, reqBody, output)
                     path == "/api/register-local" && method == "POST" -> handleRegisterLocal(headers, reqBody, output)
+                    path == "/api/offline-save" && method == "POST" -> handleOfflineSave(headers, reqBody, output)
+                    path == "/api/offline-delete" && method == "POST" -> handleOfflineDelete(headers, reqBody, output)
+                    path.startsWith("/stream/offline/") -> {
+                        sock.soTimeout = 0
+                        handleOfflineStream(method, path.removePrefix("/stream/offline/"), headers, output)
+                    }
                     path.startsWith("/stream/remote/") -> {
                         sock.soTimeout = 0
                         handleRemoteStream(method, path.removePrefix("/stream/remote/"), headers, output)
@@ -253,6 +260,96 @@ class KordaLocalServer(private val context: Context) {
             localUris[key] = Uri.parse(uriStr)
         }
         writeSimpleResponse(output, 200, "application/json", """{"ok":true}""".toByteArray())
+    }
+
+    private fun safeOfflineKey(rawKey: String): String {
+        val clean = rawKey.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return if (clean.isNotEmpty()) clean.take(64) else UUID.randomUUID().toString()
+    }
+
+    private fun handleOfflineSave(headers: Map<String, String>, reqBody: ByteArray, output: OutputStream) {
+        if (headers["x-korda-token"] != token) {
+            writeSimpleResponse(output, 403, "application/json", """{"ok":false}""".toByteArray())
+            return
+        }
+        val json = JSONObject(String(reqBody, Charsets.UTF_8))
+        val key = safeOfflineKey(json.optString("key", ""))
+        val url = json.optString("url", "")
+        val ua = json.optString("userAgent", "Mozilla/5.0")
+        val mime = json.optString("mimeType", "audio/mp4")
+        if (!url.startsWith("https://")) {
+            writeSimpleResponse(output, 400, "application/json", """{"ok":false,"error":"invalid url"}""".toByteArray())
+            return
+        }
+        val target = File(offlineDir, "$key.bin")
+        val tmp = File(offlineDir, "$key.bin.tmp")
+        val mimeFile = File(offlineDir, "$key.mime")
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 45000
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty("User-Agent", ua)
+            setRequestProperty("Accept-Encoding", "identity")
+        }
+        try {
+            val status = conn.responseCode
+            if (status !in 200..299) {
+                val err = JSONObject().put("ok", false).put("error", "HTTP $status").toString()
+                writeSimpleResponse(output, 200, "application/json", err.toByteArray(Charsets.UTF_8))
+                return
+            }
+            conn.inputStream.use { ins ->
+                FileOutputStream(tmp).use { fos ->
+                    copyStream(ins, fos, -1L)
+                }
+            }
+            tmp.renameTo(target)
+            mimeFile.writeText(conn.contentType ?: mime, Charsets.UTF_8)
+            val res = JSONObject().put("ok", true).put("sizeBytes", target.length()).put("mimeType", conn.contentType ?: mime).toString()
+            writeSimpleResponse(output, 200, "application/json", res.toByteArray(Charsets.UTF_8))
+        } catch (e: Exception) {
+            try {
+                if (tmp.exists()) tmp.delete()
+            } catch (_: Exception) {
+            }
+            val err = JSONObject().put("ok", false).put("error", e.message ?: "download failed").toString()
+            writeSimpleResponse(output, 200, "application/json", err.toByteArray(Charsets.UTF_8))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun handleOfflineDelete(headers: Map<String, String>, reqBody: ByteArray, output: OutputStream) {
+        if (headers["x-korda-token"] != token) {
+            writeSimpleResponse(output, 403, "application/json", """{"ok":false}""".toByteArray())
+            return
+        }
+        val json = JSONObject(String(reqBody, Charsets.UTF_8))
+        val key = safeOfflineKey(json.optString("key", ""))
+        try {
+            File(offlineDir, "$key.bin").delete()
+            File(offlineDir, "$key.mime").delete()
+        } catch (_: Exception) {
+        }
+        writeSimpleResponse(output, 200, "application/json", """{"ok":true}""".toByteArray())
+    }
+
+    private fun handleOfflineStream(method: String, rawKey: String, headers: Map<String, String>, output: OutputStream) {
+        val key = safeOfflineKey(URLDecoder.decode(rawKey, "UTF-8"))
+        val file = File(offlineDir, "$key.bin")
+        if (!file.exists()) {
+            writeSimpleResponse(output, 404, "text/plain", "Offline file missing".toByteArray())
+            return
+        }
+        val mimeFile = File(offlineDir, "$key.mime")
+        val mime = try {
+            if (mimeFile.exists()) mimeFile.readText(Charsets.UTF_8).trim().ifEmpty { "audio/mp4" } else "audio/mp4"
+        } catch (_: Exception) {
+            "audio/mp4"
+        }
+        serveFileWithRange(method, file, mime, headers, output)
     }
 
     private fun reasonPhrase(status: Int): String = when (status) {

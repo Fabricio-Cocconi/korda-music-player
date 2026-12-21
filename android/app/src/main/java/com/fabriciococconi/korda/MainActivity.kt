@@ -33,6 +33,58 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private var pendingPickId: String? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingBackupExportId: String? = null
+    private var pendingBackupExportJson: String? = null
+    private var pendingBackupImportId: String? = null
+
+    private val createBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        val cbId = pendingBackupExportId
+        val json = pendingBackupExportJson
+        pendingBackupExportId = null
+        pendingBackupExportJson = null
+        if (cbId == null) return@registerForActivityResult
+        var ok = false
+        var canceled = false
+        if (uri == null) {
+            canceled = true
+        } else if (json != null) {
+            ok = try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        val jsCall = "window.__kordaOnBackupExport && window.__kordaOnBackupExport(${JSONObject.quote(cbId)}, $ok, $canceled)"
+        webView.post { webView.evaluateJavascript(jsCall, null) }
+    }
+
+    private val openBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val cbId = pendingBackupImportId
+        pendingBackupImportId = null
+        if (cbId == null) return@registerForActivityResult
+        if (uri == null) {
+            val jsCall = "window.__kordaOnBackupImport && window.__kordaOnBackupImport(${JSONObject.quote(cbId)}, null, true)"
+            webView.post { webView.evaluateJavascript(jsCall, null) }
+            return@registerForActivityResult
+        }
+        val text = try {
+            contentResolver.openInputStream(uri)?.use { ins ->
+                ins.readBytes().toString(Charsets.UTF_8)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val arg = if (text != null) JSONObject.quote(text) else "null"
+        val jsCall = "window.__kordaOnBackupImport && window.__kordaOnBackupImport(${JSONObject.quote(cbId)}, $arg, false)"
+        webView.post { webView.evaluateJavascript(jsCall, null) }
+    }
 
     private val openImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent(),
@@ -288,6 +340,23 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 pendingPickId = cbId
                 openAudioLauncher.launch(arrayOf("audio/*"))
+            }
+        }
+
+        @JavascriptInterface
+        fun exportBackupFile(cbId: String, fileName: String, json: String) {
+            runOnUiThread {
+                pendingBackupExportId = cbId
+                pendingBackupExportJson = json
+                createBackupLauncher.launch(fileName)
+            }
+        }
+
+        @JavascriptInterface
+        fun importBackupFile(cbId: String) {
+            runOnUiThread {
+                pendingBackupImportId = cbId
+                openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
         }
 

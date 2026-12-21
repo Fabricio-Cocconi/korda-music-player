@@ -94,6 +94,65 @@ export interface KordaHistoryEntry {
   playedAt: number;
 }
 
+export interface KordaOfflineEntry {
+  track: KordaTrack;
+  savedAt: number;
+  sizeBytes: number;
+  mimeType: string;
+}
+
+export interface KordaTrackStat {
+  track: KordaTrack;
+  plays: number;
+  lastPlayedAt: number;
+}
+
+export interface KordaListeningStats {
+  totalPlays: number;
+  totalListeningMs: number;
+  topTracks: KordaTrackStat[];
+}
+
+export interface KordaBackupPayload {
+  version: 1;
+  exportedAt: number;
+  likedTracks: KordaTrack[];
+  playlists: KordaPlaylist[];
+  tasteArtists: KordaTasteArtist[];
+  recentSearches: string[];
+  settings?: Partial<KordaSettings>;
+  stats?: KordaListeningStats;
+}
+
+export function parseKordaBackupJson(raw: string): KordaBackupPayload | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<KordaBackupPayload>;
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
+    if (!Array.isArray(parsed.likedTracks) || !Array.isArray(parsed.playlists) || !Array.isArray(parsed.tasteArtists)) {
+      return null;
+    }
+    return {
+      version: 1,
+      exportedAt: typeof parsed.exportedAt === 'number' ? parsed.exportedAt : Date.now(),
+      likedTracks: parsed.likedTracks,
+      playlists: parsed.playlists,
+      tasteArtists: parsed.tasteArtists,
+      recentSearches: Array.isArray(parsed.recentSearches) ? parsed.recentSearches : [],
+      settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : undefined,
+      stats:
+        parsed.stats && typeof parsed.stats === 'object'
+          ? {
+              totalPlays: Number(parsed.stats.totalPlays) || 0,
+              totalListeningMs: Number(parsed.stats.totalListeningMs) || 0,
+              topTracks: Array.isArray(parsed.stats.topTracks) ? parsed.stats.topTracks : [],
+            }
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface KordaEqConfig {
   enabled: boolean;
   preset: string;

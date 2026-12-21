@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Disc3, Heart, ListMusic, ListPlus, Radio, Trash2, User, X } from 'lucide-react';
+import { Download, Disc3, Heart, ListMusic, ListPlus, Moon, Play, Radio, Trash2, User, X } from 'lucide-react';
 import {
   type KordaAlbum,
   type KordaArtist,
@@ -19,6 +19,7 @@ import { MiniBarView } from './components/MiniBarView';
 import { Mp3DeviceShell } from './components/Mp3DeviceShell';
 import { Mp3ListScreen, type Mp3Row } from './components/Mp3ListScreen';
 import { formatMmSs, Mp3NowPlaying, type NowPlayingAction, type NowPlayingMode } from './components/Mp3NowPlaying';
+import { formatListeningDuration, ListeningStatsScreen } from './components/ListeningStatsScreen';
 import { StudioEqScreen } from './components/StudioEqScreen';
 import { VinylTurntableScreen } from './components/VinylTurntableScreen';
 import { KordaProvider, useKorda } from './state/kordaContext';
@@ -36,6 +37,9 @@ type ScreenNode =
   | { id: 'LIKED'; cursor: number }
   | { id: 'PLAYLISTS'; cursor: number }
   | { id: 'PLAYLIST_DETAIL'; playlistId: string; title: string; cursor: number }
+  | { id: 'OFFLINE'; cursor: number }
+  | { id: 'STATS'; cursor: number }
+  | { id: 'SLEEP_TIMER'; cursor: number }
   | { id: 'LIVE_RADIO'; cursor: number }
   | { id: 'LOCAL'; cursor: number }
   | { id: 'ARTIST_DETAIL'; artist: KordaArtist; cursor: number }
@@ -59,6 +63,9 @@ function screenTitle(node: ScreenNode): string {
     case 'LIKED': return 'Me Gusta';
     case 'PLAYLISTS': return 'Playlists';
     case 'PLAYLIST_DETAIL': return node.title;
+    case 'OFFLINE': return 'Descargas Offline';
+    case 'STATS': return 'Tu Resumen';
+    case 'SLEEP_TIMER': return 'Temporizador';
     case 'LIVE_RADIO': return 'Radio 24/7';
     case 'LOCAL': return typeof window !== 'undefined' && Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__) ? 'Música en tu Teléfono' : 'Música en tu PC';
     case 'ARTIST_DETAIL': return node.artist.name;
@@ -82,6 +89,12 @@ const Mp3Content: React.FC = () => {
     likedTracks,
     playlists,
     tasteArtists,
+    recentSearches,
+    offlineTracks,
+    offlineSavingId,
+    stats,
+    sleepMode,
+    sleepRemainingSec,
     radarShelves,
     queue,
     queueIndex,
@@ -93,6 +106,7 @@ const Mp3Content: React.FC = () => {
     lyricsLoading,
     streamError,
     playTracks,
+    playNextInQueue,
     playFromQueueIndex,
     removeFromQueue,
     togglePlayPause,
@@ -108,7 +122,17 @@ const Mp3Content: React.FC = () => {
     isArtistFollowed,
     createPlaylist,
     addToPlaylist,
+    renamePlaylist,
+    removeTrackFromPlaylist,
     deletePlaylist,
+    clearRecentSearches,
+    recordSearch,
+    isOffline,
+    saveOffline,
+    removeOffline,
+    setSleepTimer,
+    exportBackup,
+    importBackup,
     addFolder,
     removeFolder,
     setSkin,
@@ -132,7 +156,11 @@ const Mp3Content: React.FC = () => {
   const [eqBandCursor, setEqBandCursor] = useState(0);
   const [navDir, setNavDir] = useState<'forward' | 'back'>('forward');
   const [npMenuOpen, setNpMenuOpen] = useState(false);
+  const [contextTrack, setContextTrack] = useState<KordaTrack | null>(null);
   const [npPlaylistPickerOpen, setNpPlaylistPickerOpen] = useState(false);
+  const [searchFilter, setSearchFilter] = useState<'ALL' | 'TRACKS' | 'ALBUMS' | 'ARTISTS'>('ALL');
+  const [renamePlText, setRenamePlText] = useState('');
+  const [renamingPl, setRenamingPl] = useState(false);
   const [npToast, setNpToast] = useState<string | null>(null);
   const [standby, setStandby] = useState(false);
   const [standbyAnim, setStandbyAnim] = useState<'CLOSING' | 'OPENING' | null>(null);
@@ -252,16 +280,25 @@ const Mp3Content: React.FC = () => {
     });
   }, []);
 
-  const runSearch = async () => {
-    const q = searchQuery.trim();
+  const runSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? searchQuery).trim();
     if (!q) return;
+    if (overrideQuery !== undefined) setSearchQuery(q);
     setSearchLoading(true);
     try {
+      void recordSearch(q);
       setSearchResults(await window.korda.catalog.search(q));
+      setSearchFilter('ALL');
       setCursor(0);
     } finally {
       setSearchLoading(false);
     }
+  };
+
+  const openTrackMenu = (track: KordaTrack) => {
+    setContextTrack(track);
+    setNpPlaylistPickerOpen(false);
+    setNpMenuOpen(true);
   };
 
   const openArtist = (artist: KordaArtist) => {
@@ -324,6 +361,34 @@ const Mp3Content: React.FC = () => {
           { key: 'liked', label: 'Me Gusta', trailing: String(likedTracks.length), chevron: true, onSelect: () => push({ id: 'LIKED', cursor: 0 }) },
           { key: 'playlists', label: 'Playlists', trailing: String(playlists.length), chevron: true, onSelect: () => push({ id: 'PLAYLISTS', cursor: 0 }) },
           {
+            key: 'offline',
+            label: 'Descargas Offline',
+            sub: `${(offlineTracks.reduce((s, o) => s + (o.sizeBytes || 0), 0) / (1024 * 1024)).toFixed(1)} MB sin internet`,
+            trailing: String(offlineTracks.length),
+            chevron: true,
+            onSelect: () => push({ id: 'OFFLINE', cursor: 0 }),
+          },
+          {
+            key: 'stats',
+            label: 'Tu Resumen',
+            sub: `${stats.totalPlays} reprod. · ${formatListeningDuration(stats.totalListeningMs)}`,
+            chevron: true,
+            onSelect: () => push({ id: 'STATS', cursor: 0 }),
+          },
+          {
+            key: 'sleep',
+            label: 'Temporizador de apagado',
+            sub:
+              sleepMode === 'END_OF_TRACK'
+                ? 'Se pausará al terminar el tema'
+                : sleepMode === 'MINUTES'
+                  ? `Apagado en ${Math.floor(sleepRemainingSec / 60)}:${String(sleepRemainingSec % 60).padStart(2, '0')}`
+                  : 'Apagado automático',
+            trailing: sleepMode === 'OFF' ? 'OFF' : 'ON',
+            chevron: true,
+            onSelect: () => push({ id: 'SLEEP_TIMER', cursor: 0 }),
+          },
+          {
             key: 'radio',
             label: 'Radio 24/7',
             sub: '8 canales curados gratis',
@@ -367,6 +432,7 @@ const Mp3Content: React.FC = () => {
                 void playTracks(shelf.tracks, idx);
                 push({ id: 'NOW_PLAYING', cursor: 0 });
               },
+              onMore: () => openTrackMenu(tr),
             });
           });
         });
@@ -376,40 +442,47 @@ const Mp3Content: React.FC = () => {
       case 'SEARCH': {
         if (!searchResults) return [];
         const rows: Mp3Row[] = [];
-        searchResults.tracks.slice(0, 12).forEach((t, idx) => {
-          rows.push({
-            key: `st:${t.id}`,
-            label: t.title,
-            sub: `Tema · ${t.artistDisplay}`,
-            artworkUrl: t.artworkUrl,
-            trailing: t.durationMs ? formatMmSs(t.durationMs) : undefined,
-            onSelect: () => {
-              void playTracks(searchResults.tracks, idx);
-              push({ id: 'NOW_PLAYING', cursor: 0 });
-            },
+        if (searchFilter === 'ALL' || searchFilter === 'TRACKS') {
+          searchResults.tracks.slice(0, searchFilter === 'TRACKS' ? 24 : 12).forEach((t, idx) => {
+            rows.push({
+              key: `st:${t.id}`,
+              label: t.title,
+              sub: `Tema · ${t.artistDisplay}`,
+              artworkUrl: t.artworkUrl,
+              trailing: t.durationMs ? formatMmSs(t.durationMs) : undefined,
+              onSelect: () => {
+                void playTracks(searchResults.tracks, idx);
+                push({ id: 'NOW_PLAYING', cursor: 0 });
+              },
+              onMore: () => openTrackMenu(t),
+            });
           });
-        });
-        searchResults.artists.slice(0, 6).forEach((a) => {
-          rows.push({
-            key: `sar:${a.id}`,
-            label: a.name,
-            sub: isArtistFollowed(a) ? 'Artista · Siguiendo ✓' : 'Artista',
-            artworkUrl: a.artworkUrl,
-            roundArt: true,
-            chevron: true,
-            onSelect: () => openArtist(a),
+        }
+        if (searchFilter === 'ALL' || searchFilter === 'ARTISTS') {
+          searchResults.artists.slice(0, searchFilter === 'ARTISTS' ? 16 : 6).forEach((a) => {
+            rows.push({
+              key: `sar:${a.id}`,
+              label: a.name,
+              sub: isArtistFollowed(a) ? 'Artista · Siguiendo ✓' : 'Artista',
+              artworkUrl: a.artworkUrl,
+              roundArt: true,
+              chevron: true,
+              onSelect: () => openArtist(a),
+            });
           });
-        });
-        searchResults.albums.slice(0, 6).forEach((alb) => {
-          rows.push({
-            key: `sal:${alb.id}`,
-            label: alb.title,
-            sub: `Álbum · ${alb.artistDisplay}`,
-            artworkUrl: alb.artworkUrl,
-            chevron: true,
-            onSelect: () => openAlbum(alb),
+        }
+        if (searchFilter === 'ALL' || searchFilter === 'ALBUMS') {
+          searchResults.albums.slice(0, searchFilter === 'ALBUMS' ? 16 : 6).forEach((alb) => {
+            rows.push({
+              key: `sal:${alb.id}`,
+              label: alb.title,
+              sub: `Álbum · ${alb.artistDisplay}`,
+              artworkUrl: alb.artworkUrl,
+              chevron: true,
+              onSelect: () => openAlbum(alb),
+            });
           });
-        });
+        }
         return rows;
       }
 
@@ -445,13 +518,14 @@ const Mp3Content: React.FC = () => {
         return likedTracks.map((t, idx) => ({
           key: t.id,
           label: t.title,
-          sub: t.artistDisplay,
+          sub: `${isOffline(t.id) ? 'Offline · ' : ''}${t.artistDisplay}`,
           artworkUrl: t.artworkUrl,
           trailing: t.durationMs ? formatMmSs(t.durationMs) : undefined,
           onSelect: () => {
             void playTracks(likedTracks, idx);
             push({ id: 'NOW_PLAYING', cursor: 0 });
           },
+          onMore: () => openTrackMenu(t),
         }));
       }
 
@@ -473,11 +547,16 @@ const Mp3Content: React.FC = () => {
           ...pl.tracks.map((t, idx) => ({
             key: `${pl.id}:${t.id}`,
             label: t.title,
-            sub: t.artistDisplay,
+            sub: `${isOffline(t.id) ? 'Offline · ' : ''}${t.artistDisplay}`,
             artworkUrl: t.artworkUrl,
             onSelect: () => {
               void playTracks(pl.tracks, idx);
               push({ id: 'NOW_PLAYING', cursor: 0 });
+            },
+            onMore: () => openTrackMenu(t),
+            onRemove: () => {
+              void removeTrackFromPlaylist(pl.id, t.id);
+              showToast('Quitada de la playlist');
             },
           })),
           {
@@ -489,6 +568,47 @@ const Mp3Content: React.FC = () => {
             },
           },
         ];
+      }
+
+      case 'OFFLINE': {
+        const offlineList = offlineTracks.map((o) => o.track);
+        return offlineTracks.map((entry, idx) => ({
+          key: `off:${entry.track.id}`,
+          label: entry.track.title,
+          sub: entry.track.artistDisplay,
+          artworkUrl: entry.track.artworkUrl,
+          trailing: `${(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB`,
+          onSelect: () => {
+            void playTracks(offlineList, idx);
+            push({ id: 'NOW_PLAYING', cursor: 0 });
+          },
+          onMore: () => openTrackMenu(entry.track),
+          onRemove: () => {
+            void removeOffline(entry.track.id);
+            showToast('Eliminada de Offline');
+          },
+        }));
+      }
+
+      case 'SLEEP_TIMER': {
+        const opts: Array<{ key: string; label: string; sub: string; val: 'OFF' | 'END_OF_TRACK' | number; active: boolean }> = [
+          { key: 'off', label: 'Apagado (sin temporizador)', sub: 'La música sigue normalmente', val: 'OFF', active: sleepMode === 'OFF' },
+          { key: 'eot', label: 'Al terminar la canción actual', sub: 'Se pausa apenas finaliza este tema', val: 'END_OF_TRACK', active: sleepMode === 'END_OF_TRACK' },
+          { key: 'm15', label: '15 minutos', sub: 'Baja el volumen suavemente los últimos 10s', val: 15, active: sleepMode === 'MINUTES' && Math.abs(sleepRemainingSec - 900) < 60 },
+          { key: 'm30', label: '30 minutos', sub: 'Baja el volumen suavemente los últimos 10s', val: 30, active: sleepMode === 'MINUTES' && Math.abs(sleepRemainingSec - 1800) < 60 },
+          { key: 'm45', label: '45 minutos', sub: 'Baja el volumen suavemente los últimos 10s', val: 45, active: sleepMode === 'MINUTES' && Math.abs(sleepRemainingSec - 2700) < 60 },
+          { key: 'm60', label: '60 minutos', sub: 'Baja el volumen suavemente los últimos 10s', val: 60, active: sleepMode === 'MINUTES' && Math.abs(sleepRemainingSec - 3600) < 60 },
+        ];
+        return opts.map((o) => ({
+          key: o.key,
+          label: o.label,
+          sub: o.sub,
+          trailing: o.active ? '✓' : undefined,
+          onSelect: () => {
+            setSleepTimer(o.val);
+            showToast(o.val === 'OFF' ? 'Temporizador desactivado' : `Temporizador: ${o.label}`);
+          },
+        }));
       }
 
       case 'LIVE_RADIO': {
@@ -547,6 +667,7 @@ const Mp3Content: React.FC = () => {
               void playTracks(artistDetail.topTracks, idx);
               push({ id: 'NOW_PLAYING', cursor: 0 });
             },
+            onMore: () => openTrackMenu(t),
           })),
           ...artistDetail.albums.map((alb) => ({
             key: `aa:${alb.id}`,
@@ -570,6 +691,7 @@ const Mp3Content: React.FC = () => {
             void playTracks(albumDetail.tracks, idx);
             push({ id: 'NOW_PLAYING', cursor: 0 });
           },
+          onMore: () => openTrackMenu(t),
         }));
       }
 
@@ -627,6 +749,18 @@ const Mp3Content: React.FC = () => {
             onSelect: () => void updateSettings({ clickSound: !settings.clickSound }),
           },
           {
+            key: 'crossfade',
+            label: 'Crossfade entre canciones',
+            sub: 'Mezcla suave antes de terminar cada tema',
+            trailing: settings.crossfadeSec > 0 ? `${settings.crossfadeSec}s` : 'OFF',
+            onSelect: () => {
+              const order = [0, 3, 5, 8];
+              const next = order[(order.indexOf(settings.crossfadeSec) + 1) % order.length];
+              void updateSettings({ crossfadeSec: next });
+              showToast(next > 0 ? `Crossfade: ${next} segundos` : 'Crossfade apagado');
+            },
+          },
+          {
             key: 'startup-sound',
             label: 'Acorde de inicio',
             trailing: settings.startupSound ? 'ON' : 'OFF',
@@ -661,6 +795,30 @@ const Mp3Content: React.FC = () => {
                 } else {
                   setUpdateCheckText(`Actualizado (v${info.currentVersion})`);
                 }
+              });
+            },
+          },
+          {
+            key: 'backup-export',
+            label: 'Exportar copia de seguridad (.json)',
+            sub: 'Guarda Me Gusta, playlists y estadísticas',
+            chevron: true,
+            onSelect: () => {
+              void exportBackup().then((res) => {
+                if (res.ok) showToast('Copia de seguridad guardada');
+                else if (!res.canceled) showToast(res.error ?? 'Error al exportar');
+              });
+            },
+          },
+          {
+            key: 'backup-import',
+            label: 'Importar copia de seguridad (.json)',
+            sub: 'Trae tus listas desde tu PC o celular',
+            chevron: true,
+            onSelect: () => {
+              void importBackup().then((res) => {
+                if (res.ok) showToast(`Importado: ${res.likedCount} likes · ${res.playlistCount} listas`);
+                else if (!res.canceled) showToast(res.error ?? 'Error al importar');
               });
             },
           },
@@ -703,31 +861,33 @@ const Mp3Content: React.FC = () => {
       case 'LYRICS': push({ id: 'LYRICS', cursor: 0 }); break;
       case 'EQ': push({ id: 'EQ', cursor: 0 }); break;
       case 'MORE':
-        setNpPlaylistPickerOpen(false);
-        setNpMenuOpen((o) => !o);
+        if (currentTrack) openTrackMenu(currentTrack);
         break;
     }
   };
 
-  const startRadioForCurrent = useCallback(async () => {
-    if (!currentTrack) return;
-    setNpMenuOpen(false);
-    showToast('Generando radio de esta canción...');
-    try {
-      const radioTracks =
-        currentTrack.source === 'online'
-          ? await window.korda.catalog.radio(currentTrack.providerKey)
-          : await window.korda.catalog.radarMix();
-      if (radioTracks.length > 0) {
-        await playTracks(radioTracks, 0);
-        showToast(`Radio lista (${radioTracks.length} temas)`);
-      } else {
-        showToast('No se encontraron temas similares');
+  const startRadioForTrack = useCallback(
+    async (target: KordaTrack) => {
+      setNpMenuOpen(false);
+      showToast('Generando radio de esta canción...');
+      try {
+        const radioTracks =
+          target.source === 'online'
+            ? await window.korda.catalog.radio(target.providerKey)
+            : await window.korda.catalog.radarMix();
+        if (radioTracks.length > 0) {
+          await playTracks(radioTracks, 0);
+          push({ id: 'NOW_PLAYING', cursor: 0 });
+          showToast(`Radio lista (${radioTracks.length} temas)`);
+        } else {
+          showToast('No se encontraron temas similares');
+        }
+      } catch {
+        showToast('Error al cargar radio');
       }
-    } catch {
-      showToast('Error al cargar radio');
-    }
-  }, [currentTrack, playTracks, showToast]);
+    },
+    [playTracks, push, showToast],
+  );
 
   // Master Circular Click Wheel & Keyboard Router
   const handleWheelAction = useCallback(
@@ -1140,6 +1300,14 @@ const Mp3Content: React.FC = () => {
           />
         ) : top.id === 'LYRICS' ? (
           <DynamicLyricsScreen />
+        ) : top.id === 'STATS' ? (
+          <ListeningStatsScreen
+            onOpenArtist={openArtist}
+            onPlayTrack={(tracks, idx) => {
+              void playTracks(tracks, idx);
+              push({ id: 'NOW_PLAYING', cursor: 0 });
+            }}
+          />
         ) : top.id === 'EQ' ? (
           <StudioEqScreen activeBand={eqBandCursor} onSelectBand={setEqBandCursor} />
         ) : (
@@ -1153,43 +1321,202 @@ const Mp3Content: React.FC = () => {
                 ? searchLoading
                   ? 'Buscando sin cuenta...'
                   : 'Escribe un artista o canción arriba y pulsa Enter'
-                : top.id === 'ARTIST_DETAIL' || top.id === 'ALBUM_DETAIL'
-                  ? 'Cargando...'
-                  : 'Lista vacía'
+                : top.id === 'OFFLINE'
+                  ? 'Aún no guardaste canciones offline. Toca ⋯ en cualquier tema para descargarlo.'
+                  : top.id === 'ARTIST_DETAIL' || top.id === 'ALBUM_DETAIL'
+                    ? 'Cargando...'
+                    : 'Lista vacía'
             }
             headerSlot={
               top.id === 'SEARCH' ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void runSearch();
-                  }}
-                  style={{ display: 'flex', gap: 6, marginBottom: 6 }}
-                >
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar artista, tema o álbum..."
-                    style={{
-                      flex: 1,
-                      padding: '7px 10px',
-                      borderRadius: 10,
-                      border: `1px solid ${skin.accent}55`,
-                      background: skin.screenPanel,
-                      color: skin.screenInk,
-                      fontSize: 12.5,
-                      outline: 'none',
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runSearch();
                     }}
-                  />
-                  <button
-                    type="submit"
-                    style={{ padding: '0 12px', borderRadius: 10, border: 'none', background: skin.accent, color: skin.onAccent, fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                    style={{ display: 'flex', gap: 6 }}
                   >
-                    Ir
-                  </button>
-                </form>
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar artista, tema o álbum..."
+                      style={{
+                        flex: 1,
+                        padding: '7px 10px',
+                        borderRadius: 10,
+                        border: `1px solid ${skin.accent}55`,
+                        background: skin.screenPanel,
+                        color: skin.screenInk,
+                        fontSize: 12.5,
+                        outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      style={{ padding: '0 12px', borderRadius: 10, border: 'none', background: skin.accent, color: skin.onAccent, fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                    >
+                      Ir
+                    </button>
+                  </form>
+
+                  {searchResults ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+                      {(
+                        [
+                          { id: 'ALL', label: 'Todo' },
+                          { id: 'TRACKS', label: 'Temas' },
+                          { id: 'ALBUMS', label: 'Álbumes' },
+                          { id: 'ARTISTS', label: 'Artistas' },
+                        ] as const
+                      ).map((tab) => {
+                        const active = searchFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchFilter(tab.id);
+                              setCursor(0);
+                            }}
+                            style={{
+                              padding: '4px 2px',
+                              borderRadius: 8,
+                              border: `1px solid ${active ? skin.accent : 'rgba(255,255,255,0.1)'}`,
+                              background: active ? `${skin.accent}24` : 'rgba(255,255,255,0.04)',
+                              color: active ? skin.accent : skin.screenMuted,
+                              fontSize: 10,
+                              fontWeight: active ? 800 : 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : recentSearches.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: skin.screenMuted }}>
+                        <span>Búsquedas recientes</span>
+                        <button
+                          type="button"
+                          onClick={() => void clearRecentSearches()}
+                          style={{ background: 'transparent', border: 'none', color: skin.accent, fontSize: 10, cursor: 'pointer', padding: 0 }}
+                        >
+                          Limpiar
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {recentSearches.slice(0, 8).map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => void runSearch(q)}
+                            style={{
+                              padding: '4px 9px',
+                              borderRadius: 999,
+                              border: '1px solid rgba(255,255,255,0.12)',
+                              background: 'rgba(255,255,255,0.05)',
+                              color: skin.screenInk,
+                              fontSize: 10.5,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : top.id === 'PLAYLIST_DETAIL' ? (
+                (() => {
+                  const pl = playlists.find((p) => p.id === top.playlistId);
+                  if (!pl) return undefined;
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
+                      {renamingPl ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (renamePlText.trim()) {
+                              void renamePlaylist(pl.id, renamePlText.trim());
+                              setStack((cur) => {
+                                const next = [...cur];
+                                const last = next[next.length - 1];
+                                if (last && last.id === 'PLAYLIST_DETAIL') {
+                                  next[next.length - 1] = { ...last, title: renamePlText.trim() };
+                                }
+                                return next;
+                              });
+                              showToast('Playlist renombrada');
+                            }
+                            setRenamingPl(false);
+                          }}
+                          style={{ display: 'flex', gap: 6 }}
+                        >
+                          <input
+                            type="text"
+                            value={renamePlText}
+                            onChange={(e) => setRenamePlText(e.target.value)}
+                            placeholder="Nuevo nombre..."
+                            style={{
+                              flex: 1,
+                              padding: '6px 9px',
+                              borderRadius: 9,
+                              border: `1px solid ${skin.accent}55`,
+                              background: skin.screenPanel,
+                              color: skin.screenInk,
+                              fontSize: 12,
+                              outline: 'none',
+                            }}
+                          />
+                          <button type="submit" style={{ padding: '0 10px', borderRadius: 9, border: 'none', background: skin.accent, color: skin.onAccent, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+                            OK
+                          </button>
+                        </form>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamePlText(pl.title);
+                              setRenamingPl(true);
+                            }}
+                            style={{ flex: 1, padding: '6px 8px', borderRadius: 9, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.05)', color: skin.screenInk, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                          >
+                            Renombrar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void (async () => {
+                                const missing = pl.tracks.filter((t) => !isOffline(t.id));
+                                if (missing.length === 0) {
+                                  showToast('Playlist ya está offline');
+                                  return;
+                                }
+                                showToast(`Descargando ${missing.length} temas...`);
+                                let saved = 0;
+                                for (const tr of missing) {
+                                  const r = await saveOffline(tr);
+                                  if (r.ok) saved += 1;
+                                }
+                                showToast(`Guardados offline: ${saved}/${missing.length}`);
+                              })();
+                            }}
+                            style={{ flex: 1, padding: '6px 8px', borderRadius: 9, border: `1px solid ${skin.accent}55`, background: `${skin.accent}1f`, color: skin.accent, fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                          >
+                            <Download size={12} /> Guardar offline
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
               ) : top.id === 'PLAYLISTS' ? (
                 <form
                   onSubmit={(e) => {
@@ -1230,8 +1557,13 @@ const Mp3Content: React.FC = () => {
         )}
       </div>
 
-      {/* Quick Context Sheet (⋯) over Now Playing */}
-      {npMenuOpen && currentTrack && (
+      {/* Universal Quick Context Sheet (⋯) */}
+      {npMenuOpen && (contextTrack ?? currentTrack) && (() => {
+        const target = contextTrack ?? currentTrack!;
+        const isCurrentTarget = Boolean(currentTrack && target.id === currentTrack.id);
+        const targetOffline = isOffline(target.id);
+        const savingThis = offlineSavingId === target.id;
+        return (
         <div
           onClick={() => {
             setNpMenuOpen(false);
@@ -1268,10 +1600,10 @@ const Mp3Content: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 4px 6px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 800, color: skin.screenInk, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {currentTrack.title}
+                  {target.title}
                 </div>
                 <div style={{ fontSize: 10.5, color: skin.accent, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {currentTrack.artistDisplay}
+                  {target.artistDisplay}
                 </div>
               </div>
               <button
@@ -1294,7 +1626,7 @@ const Mp3Content: React.FC = () => {
                     key={pl.id}
                     type="button"
                     onClick={() => {
-                      void addToPlaylist(pl.id, currentTrack);
+                      void addToPlaylist(pl.id, target);
                       setNpMenuOpen(false);
                       setNpPlaylistPickerOpen(false);
                       showToast(`Agregada a "${pl.title}"`);
@@ -1319,7 +1651,7 @@ const Mp3Content: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    void createPlaylist('Favoritos Korda', [currentTrack]);
+                    void createPlaylist('Favoritos Korda', [target]);
                     setNpMenuOpen(false);
                     setNpPlaylistPickerOpen(false);
                     showToast('Guardada en "Favoritos Korda"');
@@ -1341,17 +1673,43 @@ const Mp3Content: React.FC = () => {
               </>
             ) : (
               [
-                { label: 'Letras sincronizadas', icon: <ListMusic size={14} />, onClick: () => push({ id: 'LYRICS', cursor: 0 }) },
-                { label: `A continuación (${queue.length})`, icon: <ListMusic size={14} />, onClick: () => push({ id: 'QUEUE', cursor: queueIndex }) },
-                { label: 'Tocadiscos Vinilo', icon: <Disc3 size={14} />, onClick: () => push({ id: 'VINYL_DECK', cursor: 0 }) },
-                { label: 'Estudio Cassette & VU', icon: <Disc3 size={14} />, onClick: () => push({ id: 'CASSETTE_VU', cursor: 0 }) },
                 {
-                  label: isLiked(currentTrack.id) ? 'Quitar de Me gusta' : 'Agregar a Me gusta',
-                  icon: <Heart size={14} fill={isLiked(currentTrack.id) ? skin.vuPeak : 'none'} />,
+                  label: 'Reproducir siguiente',
+                  icon: <Play size={14} />,
                   onClick: () => {
-                    void toggleLike(currentTrack);
+                    playNextInQueue(target);
                     setNpMenuOpen(false);
-                    showToast(isLiked(currentTrack.id) ? 'Quitada de Me gusta' : 'Guardada en Me gusta');
+                    showToast('Agregada para sonar siguiente');
+                  },
+                },
+                {
+                  label: savingThis
+                    ? 'Guardando offline...'
+                    : targetOffline
+                      ? 'Quitar de descargas offline'
+                      : 'Guardar offline (sin internet)',
+                  icon: <Download size={14} />,
+                  onClick: () => {
+                    if (savingThis) return;
+                    setNpMenuOpen(false);
+                    if (targetOffline) {
+                      void removeOffline(target.id);
+                      showToast('Quitada de Offline');
+                    } else {
+                      showToast('Descargando para escuchar offline...');
+                      void saveOffline(target).then((res) => {
+                        showToast(res.ok ? 'Guardada offline ✓' : res.errorMessage ?? 'Error al descargar');
+                      });
+                    }
+                  },
+                },
+                {
+                  label: isLiked(target.id) ? 'Quitar de Me gusta' : 'Agregar a Me gusta',
+                  icon: <Heart size={14} fill={isLiked(target.id) ? skin.vuPeak : 'none'} />,
+                  onClick: () => {
+                    void toggleLike(target);
+                    setNpMenuOpen(false);
+                    showToast(isLiked(target.id) ? 'Quitada de Me gusta' : 'Guardada en Me gusta');
                   },
                 },
                 {
@@ -1362,18 +1720,27 @@ const Mp3Content: React.FC = () => {
                 {
                   label: 'Radio de esta canción',
                   icon: <Radio size={14} />,
-                  onClick: () => void startRadioForCurrent(),
+                  onClick: () => void startRadioForTrack(target),
                 },
-                ...(currentTrack.artists[0]?.id
+                ...(isCurrentTarget
+                  ? [
+                      { label: 'Letras sincronizadas', icon: <ListMusic size={14} />, onClick: () => push({ id: 'LYRICS', cursor: 0 }) },
+                      { label: `A continuación (${queue.length})`, icon: <ListMusic size={14} />, onClick: () => push({ id: 'QUEUE', cursor: queueIndex }) },
+                      { label: 'Tocadiscos Vinilo', icon: <Disc3 size={14} />, onClick: () => push({ id: 'VINYL_DECK', cursor: 0 }) },
+                      { label: 'Estudio Cassette & VU', icon: <Disc3 size={14} />, onClick: () => push({ id: 'CASSETTE_VU', cursor: 0 }) },
+                      { label: 'Temporizador de apagado', icon: <Moon size={14} />, onClick: () => push({ id: 'SLEEP_TIMER', cursor: 0 }) },
+                    ]
+                  : []),
+                ...(target.artists[0]?.id
                   ? [
                       {
-                        label: `Ir a ${currentTrack.artists[0].name}`,
+                        label: `Ir a ${target.artists[0].name}`,
                         icon: <User size={14} />,
                         onClick: () =>
                           openArtist({
-                            id: currentTrack.artists[0].id!,
-                            providerKey: currentTrack.artists[0].id!.replace(/^online\|/, ''),
-                            name: currentTrack.artists[0].name,
+                            id: target.artists[0].id!,
+                            providerKey: target.artists[0].id!.replace(/^online\|/, ''),
+                            name: target.artists[0].name,
                           }),
                       },
                     ]
@@ -1405,7 +1772,8 @@ const Mp3Content: React.FC = () => {
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </Mp3DeviceShell>
   );
 };

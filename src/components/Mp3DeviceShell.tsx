@@ -43,7 +43,13 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
   bootSplash,
   children,
 }) => {
-  const { settings, skin, playing, currentTrack, positionMs, durationMs, togglePlayPause, nextTrack } = useKorda();
+  const { settings, skin, playing, currentTrack, positionMs, durationMs, sleepMode, sleepRemainingSec, togglePlayPause, nextTrack } = useKorda();
+  const sleepBadgeText =
+    sleepMode === 'END_OF_TRACK'
+      ? 'Fin'
+      : sleepMode === 'MINUTES'
+        ? `${Math.floor(sleepRemainingSec / 60)}:${String(sleepRemainingSec % 60).padStart(2, '0')}`
+        : '';
   const [pointer, setPointer] = useState({ x: 50, y: 35 });
   const [pulse, setPulse] = useState(0);
   const [clockText, setClockText] = useState(() =>
@@ -294,7 +300,23 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                 </span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {sleepMode !== 'OFF' && (
+                  <span
+                    style={{
+                      fontFamily: "'JetBrainsMono', monospace",
+                      fontSize: 9.5,
+                      padding: '2px 6px',
+                      borderRadius: 999,
+                      background: `${skin.vuPeak}22`,
+                      color: skin.vuPeak,
+                      border: `1px solid ${skin.vuPeak}44`,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    🌙 {sleepBadgeText}
+                  </span>
+                )}
                 {/* Live mini audio pulse dot */}
                 {currentTrack && (
                   <button

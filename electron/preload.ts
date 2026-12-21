@@ -45,12 +45,28 @@ contextBridge.exposeInMainWorld('korda', {
     toggleFollowArtist: (artist: { id?: string; name: string; artworkUrl?: string }) =>
       ipcRenderer.invoke('korda:taste-follow', artist),
     recordSearch: (q: string) => ipcRenderer.invoke('korda:taste-search', q),
+    clearSearches: () => ipcRenderer.invoke('korda:taste-clear-searches'),
     createPlaylist: (title: string, tracks: KordaTrack[]): Promise<KordaPlaylist[]> =>
       ipcRenderer.invoke('korda:playlist-create', title, tracks),
     addToPlaylist: (playlistId: string, track: KordaTrack): Promise<KordaPlaylist[]> =>
       ipcRenderer.invoke('korda:playlist-add', playlistId, track),
+    renamePlaylist: (playlistId: string, title: string): Promise<KordaPlaylist[]> =>
+      ipcRenderer.invoke('korda:playlist-rename', playlistId, title),
+    removeFromPlaylist: (playlistId: string, trackId: string): Promise<KordaPlaylist[]> =>
+      ipcRenderer.invoke('korda:playlist-remove-track', playlistId, trackId),
     deletePlaylist: (playlistId: string): Promise<KordaPlaylist[]> =>
       ipcRenderer.invoke('korda:playlist-delete', playlistId),
+  },
+  stats: {
+    recordListening: (deltaMs: number) => ipcRenderer.invoke('korda:stats-listening', deltaMs),
+  },
+  offline: {
+    save: (track: KordaTrack) => ipcRenderer.invoke('korda:offline-save', track),
+    remove: (trackId: string) => ipcRenderer.invoke('korda:offline-remove', trackId),
+  },
+  backup: {
+    exportFile: () => ipcRenderer.invoke('korda:backup-export'),
+    importFile: () => ipcRenderer.invoke('korda:backup-import'),
   },
   lyrics: {
     lookup: (req: { title: string; artist: string; album?: string; durationMs?: number; embeddedLyrics?: string }) =>

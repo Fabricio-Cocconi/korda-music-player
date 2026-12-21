@@ -171,6 +171,8 @@ function registerIpc(): void {
     tasteArtists: store.getTasteArtists(),
     history: store.getHistory(),
     recentSearches: store.getRecentSearches(),
+    offlineTracks: store.getOfflineTracks(),
+    stats: store.getStats(),
   }));
 
   ipcMain.handle('korda:win-minimize', () => mainWindow?.minimize());
@@ -238,6 +240,15 @@ function registerIpc(): void {
   ipcMain.handle(
     'korda:resolve-stream',
     async (_e, track: KordaTrack, opts?: { forceRefresh?: boolean; preferAac?: boolean }): Promise<StreamResolution> => {
+      const offlineHit = store.getOfflineFile(track.id);
+      if (offlineHit) {
+        return {
+          ok: true,
+          proxyUrl: `${proxy.offlineStreamUrl(track.id)}?t=${Date.now()}`,
+          mimeType: offlineHit.mimeType,
+          quality: track.quality,
+        };
+      }
       if (track.source === 'local') {
         return {
           ok: true,
@@ -270,9 +281,72 @@ function registerIpc(): void {
     store.toggleFollowArtist(artist),
   );
   ipcMain.handle('korda:taste-search', (_e, q: string) => store.recordSearch(q));
+  ipcMain.handle('korda:taste-clear-searches', () => store.clearRecentSearches());
   ipcMain.handle('korda:playlist-create', (_e, title: string, tracks: KordaTrack[]) => store.createOrAddPlaylist(title, tracks));
   ipcMain.handle('korda:playlist-add', (_e, playlistId: string, track: KordaTrack) => store.addTrackToPlaylist(playlistId, track));
+  ipcMain.handle('korda:playlist-rename', (_e, playlistId: string, title: string) => store.renamePlaylist(playlistId, title));
+  ipcMain.handle('korda:playlist-remove-track', (_e, playlistId: string, trackId: string) =>
+    store.removeTrackFromPlaylist(playlistId, trackId),
+  );
   ipcMain.handle('korda:playlist-delete', (_e, playlistId: string) => store.deletePlaylist(playlistId));
+
+  ipcMain.handle('korda:stats-listening', (_e, deltaMs: number) => store.recordListeningMs(deltaMs));
+
+  ipcMain.handle('korda:offline-save', async (_e, track: KordaTrack) => {
+    try {
+      const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, { preferAac: true });
+      if (!hit) {
+        return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: 'No se pudo resolver audio para descargar.' };
+      }
+      const res = await fetch(hit.stream.url, {
+        headers: { 'User-Agent': hit.stream.userAgent, 'Accept-Encoding': 'identity' },
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!res.ok) {
+        return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: `Error al descargar (${res.status}).` };
+      }
+      const arr = await res.arrayBuffer();
+      const buf = Buffer.from(arr);
+      const mime = res.headers.get('content-type') ?? hit.stream.mimeType;
+      return { ok: true, offlineTracks: store.saveOfflineBuffer(track, buf, mime) };
+    } catch {
+      return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: 'No se pudo guardar la pista offline.' };
+    }
+  });
+  ipcMain.handle('korda:offline-remove', (_e, trackId: string) => store.removeOfflineTrack(trackId));
+
+  ipcMain.handle('korda:backup-export', async () => {
+    if (!mainWindow) return { ok: false, error: 'Ventana no disponible.' };
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar copia de seguridad KORDA',
+      defaultPath: `korda-backup-${dateTag}.json`,
+      filters: [{ name: 'Respaldo JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    try {
+      fs.writeFileSync(res.filePath, store.exportBackupJson(), 'utf8');
+      return { ok: true, path: res.filePath };
+    } catch {
+      return { ok: false, error: 'No se pudo guardar el archivo de respaldo.' };
+    }
+  });
+
+  ipcMain.handle('korda:backup-import', async () => {
+    if (!mainWindow) return { ok: false, error: 'Ventana no disponible.' };
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar copia de seguridad KORDA',
+      properties: ['openFile'],
+      filters: [{ name: 'Respaldo JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+    try {
+      const raw = fs.readFileSync(res.filePaths[0], 'utf8');
+      return store.importBackupJson(raw);
+    } catch {
+      return { ok: false, error: 'No se pudo leer el archivo de respaldo.' };
+    }
+  });
 
   ipcMain.handle('korda:lyrics', (_e, req: { title: string; artist: string; album?: string; durationMs?: number; embeddedLyrics?: string }) =>
     fetchSyncedLyrics(req),
