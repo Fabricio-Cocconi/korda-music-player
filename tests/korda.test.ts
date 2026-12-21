@@ -10,12 +10,13 @@ import { orderAudioFormats, resolveTrackStreamWithFallback, StreamResolver } fro
 import { parseLrcLines } from '../electron/lyricsClient';
 import { KordaStore } from '../electron/storage/kordaStore';
 import { checkForUpdates, isNewerVersion } from '../electron/updater';
-import { computeEqHeadroomGain } from '../src/audio/studioEngine';
+import { computeEqHeadroomGain, computeSensoryDspParams } from '../src/audio/studioEngine';
 import { playStartupChord, resetUiSynthForTest } from '../src/audio/uiSynth';
 import { KORDA_SKINS } from '../src/theme/skins';
 import { radToClockDeg } from '../src/components/KordaWheel';
 import { computeWordProgress } from '../src/components/DynamicLyricsScreen';
-import { resolveTrackArtwork } from '../shared/kordaTypes';
+import { computeWaveHeights } from '../src/components/VinylTurntableScreen';
+import { DEFAULT_KORDA_SETTINGS, EQ_PRESET_PROFILES, EQ_PRESETS, resolveTrackArtwork } from '../shared/kordaTypes';
 
 describe('KORDA Core, DSP & Persistence', () => {
   it('detects newer GitHub Release semver tags cleanly', () => {
@@ -296,5 +297,61 @@ describe('KORDA Core, DSP & Persistence', () => {
     const desktopOrder = orderAudioFormats(sample, false);
     expect(desktopOrder[0].itag).toBe(251);
     expect(desktopOrder[1].itag).toBe(140);
+  });
+
+  it('computes bounded sensory DSP parameters and covers every EQ preset profile', () => {
+    const bypass = computeSensoryDspParams({
+      enabled: false,
+      preset: 'Sub Bass Club',
+      bands: [8, 5, -1, 1.5, 3.5],
+      spatial: 'HALL',
+      bassBoost: 100,
+      clarity: 100,
+      surround: 100,
+    });
+    expect(bypass.subBassDb).toBe(0);
+    expect(bypass.clarityMidDb).toBe(0);
+    expect(bypass.clarityAirDb).toBe(0);
+    expect(bypass.sideGain).toBe(1);
+    expect(bypass.makeupGain).toBe(1);
+
+    const active = computeSensoryDspParams({
+      enabled: true,
+      preset: 'Sub Bass Club',
+      bands: [8, 5, -1, 1.5, 3.5],
+      spatial: 'HALL',
+      bassBoost: 100,
+      clarity: 50,
+      surround: 80,
+    });
+    expect(active.subBassDb).toBeCloseTo(9, 4);
+    expect(active.clarityMidDb).toBeCloseTo(2.25, 4);
+    expect(active.clarityAirDb).toBeCloseTo(3, 4);
+    expect(active.sideGain).toBeGreaterThan(1.5);
+    expect(active.sideGain).toBeLessThanOrEqual(1.85);
+    expect(active.makeupGain).toBeGreaterThan(1);
+    expect(active.makeupGain).toBeLessThanOrEqual(1.65);
+
+    for (const presetName of Object.keys(EQ_PRESETS)) {
+      expect(EQ_PRESET_PROFILES[presetName]).toBeDefined();
+      expect(EQ_PRESET_PROFILES[presetName].bands).toEqual(EQ_PRESETS[presetName]);
+    }
+  });
+
+  it('computes calm flat waveform when paused, dynamic wave when playing, and defaults wallpaperMode to ARTWORK', () => {
+    const paused = computeWaveHeights([0.9, 0.8, 0.7], 1.2, false, 20);
+    expect(paused.length).toBe(20);
+    expect(paused.every((v) => v === 0.1)).toBe(true);
+
+    const active = computeWaveHeights(
+      Array.from({ length: 24 }, (_, i) => (i % 3 === 0 ? 0.85 : 0.45)),
+      1.5,
+      true,
+      24,
+    );
+    expect(active.length).toBe(24);
+    expect(active.every((v) => v >= 0.1 && v <= 1)).toBe(true);
+    expect(active.some((v) => v > 0.35)).toBe(true);
+    expect(DEFAULT_KORDA_SETTINGS.wallpaperMode).toBe('ARTWORK');
   });
 });

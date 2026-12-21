@@ -99,6 +99,17 @@ export interface KordaEqConfig {
   preset: string;
   bands: [number, number, number, number, number];
   spatial: KordaSpatialMode;
+  bassBoost?: number; // 0..100 (sub-bass physical punch at 45 Hz)
+  clarity?: number;   // 0..100 (vocal presence & high-end air)
+  surround?: number;  // 0..100 (Mid-Side stereo soundstage width)
+}
+
+export interface KordaEqPresetProfile {
+  bands: [number, number, number, number, number];
+  bassBoost: number;
+  clarity: number;
+  surround: number;
+  spatial: KordaSpatialMode;
 }
 
 export type KordaSpatialMode = 'OFF' | 'STUDIO' | 'HALL' | 'ORBIT_8D';
@@ -112,6 +123,7 @@ export type KordaSkinId =
   | 'DIETER_LIGHT';
 
 export type KordaWindowMode = 'HANDHELD' | 'SPLIT' | 'MINI';
+export type KordaWallpaperMode = 'ARTWORK' | 'AURORA' | 'CUSTOM' | 'NONE';
 
 export interface KordaSettings {
   skin: KordaSkinId;
@@ -122,6 +134,8 @@ export interface KordaSettings {
   clickSound: boolean;
   startupSound: boolean;
   shimmer: boolean;
+  wallpaperMode?: KordaWallpaperMode;
+  customWallpaper?: string;
   eq: KordaEqConfig;
 }
 
@@ -159,6 +173,20 @@ export const EQ_PRESETS: Record<string, [number, number, number, number, number]
   'Bass Studio': [6.0, 4.0, 0, -1.0, 1.5],
   'Vocal Crisp': [-2.0, 1.0, 3.5, 3.0, 1.5],
   'Late Night': [2.5, 1.0, 0, -1.5, -2.0],
+  'Sub Bass Club': [8.0, 5.0, -1.0, 1.5, 3.5],
+  'Concierto En Vivo': [4.0, 1.5, 1.0, 3.0, 4.5],
+  'Auriculares Hi-Fi': [3.0, 1.0, 0.0, 2.5, 4.0],
+};
+
+export const EQ_PRESET_PROFILES: Record<string, KordaEqPresetProfile> = {
+  Flat: { bands: [0, 0, 0, 0, 0], bassBoost: 0, clarity: 0, surround: 0, spatial: 'OFF' },
+  'Warm Analog': { bands: [3.5, 2.0, -0.5, 1.0, 2.5], bassBoost: 30, clarity: 20, surround: 25, spatial: 'STUDIO' },
+  'Bass Studio': { bands: [6.0, 4.0, 0, -1.0, 1.5], bassBoost: 65, clarity: 25, surround: 20, spatial: 'OFF' },
+  'Vocal Crisp': { bands: [-2.0, 1.0, 3.5, 3.0, 1.5], bassBoost: 0, clarity: 70, surround: 20, spatial: 'STUDIO' },
+  'Late Night': { bands: [2.5, 1.0, 0, -1.5, -2.0], bassBoost: 25, clarity: 10, surround: 35, spatial: 'STUDIO' },
+  'Sub Bass Club': { bands: [8.0, 5.0, -1.0, 1.5, 3.5], bassBoost: 90, clarity: 35, surround: 55, spatial: 'HALL' },
+  'Concierto En Vivo': { bands: [4.0, 1.5, 1.0, 3.0, 4.5], bassBoost: 45, clarity: 50, surround: 80, spatial: 'HALL' },
+  'Auriculares Hi-Fi': { bands: [3.0, 1.0, 0.0, 2.5, 4.0], bassBoost: 35, clarity: 60, surround: 65, spatial: 'STUDIO' },
 };
 
 export const DEFAULT_KORDA_SETTINGS: KordaSettings = {
@@ -170,11 +198,15 @@ export const DEFAULT_KORDA_SETTINGS: KordaSettings = {
   clickSound: true,
   startupSound: true,
   shimmer: false,
+  wallpaperMode: 'ARTWORK',
   eq: {
     enabled: false,
     preset: 'Flat',
     bands: [0, 0, 0, 0, 0],
     spatial: 'OFF',
+    bassBoost: 0,
+    clarity: 0,
+    surround: 0,
   },
 };
 

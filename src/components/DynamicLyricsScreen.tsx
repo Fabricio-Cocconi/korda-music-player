@@ -34,6 +34,7 @@ export function computeWordProgress(text: string, lineProgress: number): WordPro
 export const DynamicLyricsScreen: React.FC = () => {
   const { skin, currentTrack, playing, positionMs, durationMs, lyrics, lyricsLoading, seekTo } = useKorda();
   const [energy, setEnergy] = useState(0.08);
+  const [midEnergy, setMidEnergy] = useState(0.06);
   const [artFailed, setArtFailed] = useState(false);
   const [livePosMs, setLivePosMs] = useState(positionMs);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -62,12 +63,14 @@ export const DynamicLyricsScreen: React.FC = () => {
   useEffect(() => {
     if (!playing) {
       setEnergy(0.06);
+      setMidEnergy(0.04);
       return;
     }
     const timer = window.setInterval(() => {
       const m = studioEngine.getMeterFrame();
       setEnergy(m.low);
-    }, 65);
+      setMidEnergy(m.mid);
+    }, 55);
     return () => window.clearInterval(timer);
   }, [playing]);
 
@@ -233,8 +236,74 @@ export const DynamicLyricsScreen: React.FC = () => {
         )}
 
         {!lyricsLoading && (!lyrics || lyrics.status === 'NOT_FOUND') && (
-          <div style={{ margin: 'auto', textAlign: 'center', color: 'rgba(255,255,255,0.65)', fontSize: 13, lineHeight: 1.5 }}>
-            Sin letra sincronizada disponible para esta canción.
+          <div
+            style={{
+              margin: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 18,
+              padding: 12,
+            }}
+          >
+            {/* Audio-Reactive Ambient Halo Ring */}
+            <div
+              style={{
+                position: 'relative',
+                width: 156,
+                height: 156,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 4,
+                  borderRadius: '50%',
+                  background: `radial-gradient(circle, transparent 52%, ${skin.accent}44 68%, transparent 82%)`,
+                  filter: 'blur(8px)',
+                  transform: `scale(${(0.94 + energy * 0.24).toFixed(3)})`,
+                  transition: 'transform 90ms ease-out',
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  width: 126,
+                  height: 126,
+                  borderRadius: '50%',
+                  border: `3.5px solid ${skin.accent}`,
+                  boxShadow: `0 0 ${Math.round(18 + energy * 30)}px ${skin.accent}88, inset 0 0 ${Math.round(12 + midEnergy * 22)}px ${skin.accentAlt}66`,
+                  opacity: playing ? 0.85 : 0.42,
+                  transform: `scale(${(0.92 + energy * 0.16).toFixed(3)})`,
+                  transition: 'transform 90ms ease-out, box-shadow 120ms ease-out',
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  width: 108,
+                  height: 108,
+                  borderRadius: '50%',
+                  border: `1.5px solid ${skin.accentAlt}`,
+                  opacity: playing ? 0.72 : 0.28,
+                  transform: `scale(${(0.96 + midEnergy * 0.2).toFixed(3)})`,
+                  transition: 'transform 110ms ease-out',
+                }}
+              />
+              <Disc3
+                size={28}
+                color={playing ? '#ffffff' : 'rgba(255,255,255,0.45)'}
+                style={{ opacity: 0.75 + energy * 0.25 }}
+              />
+            </div>
+
+            <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.68)', fontSize: 12.5, lineHeight: 1.45 }}>
+              Sin letra sincronizada · Modo Aura
+            </div>
           </div>
         )}
 

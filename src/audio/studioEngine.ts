@@ -16,6 +16,34 @@ export function computeEqHeadroomGain(bands: number[], enabled: boolean): number
   return maxBoost > 0 ? Math.pow(10, -maxBoost / 20) : 1;
 }
 
+export interface SensoryDspParams {
+  subBassDb: number;
+  clarityMidDb: number;
+  clarityAirDb: number;
+  sideGain: number;
+  makeupGain: number;
+}
+
+export function computeSensoryDspParams(eq: KordaEqConfig): SensoryDspParams {
+  if (!eq.enabled) {
+    return { subBassDb: 0, clarityMidDb: 0, clarityAirDb: 0, sideGain: 1, makeupGain: 1 };
+  }
+  const clampPct = (v?: number) => Math.max(0, Math.min(100, v ?? 0)) / 100;
+  const bass = clampPct(eq.bassBoost);
+  const clarity = clampPct(eq.clarity);
+  const surround = clampPct(eq.surround);
+
+  const subBassDb = bass * 9;
+  const clarityMidDb = clarity * 4.5;
+  const clarityAirDb = clarity * 6;
+  const sideGain = 1 + surround * 0.85;
+
+  const avgPositiveBoost = Math.max(0, ...eq.bands.map((b) => Math.max(0, b))) * 0.25 + bass * 2.2 + clarity * 1.1;
+  const makeupGain = Math.min(1.65, Math.max(1, 1 + avgPositiveBoost * 0.08));
+
+  return { subBassDb, clarityMidDb, clarityAirDb, sideGain, makeupGain };
+}
+
 const BAND_FREQS = [60, 230, 910, 3600, 14000];
 
 export class KordaStudioEngine {
@@ -23,7 +51,13 @@ export class KordaStudioEngine {
   private decks: Array<{ audio: HTMLAudioElement; gain: GainNode; hls: Hls | null }> | null = null;
   private activeDeck = 0;
   private eqInput: GainNode | null = null;
+  private subBassFilter: BiquadFilterNode | null = null;
   private filters: BiquadFilterNode[] = [];
+  private clarityMidFilter: BiquadFilterNode | null = null;
+  private clarityAirFilter: BiquadFilterNode | null = null;
+  private sideLGain: GainNode | null = null;
+  private sideRGain: GainNode | null = null;
+  private makeupGainNode: GainNode | null = null;
   private splitter: ChannelSplitterNode | null = null;
   private analyserMain: AnalyserNode | null = null;
   private analyserL: AnalyserNode | null = null;
@@ -71,6 +105,10 @@ export class KordaStudioEngine {
 
   getLastMediaErrorDetail(): string {
     return this.lastMediaError;
+  }
+
+  isDirectFallbackMode(): boolean {
+    return this.directMode;
   }
 
   unlockFromGesture(eq?: KordaEqConfig): void {
@@ -174,6 +212,12 @@ export class KordaStudioEngine {
     const eqInput = ctx.createGain();
     this.eqInput = eqInput;
 
+    const subBassFilter = ctx.createBiquadFilter();
+    subBassFilter.type = 'lowshelf';
+    subBassFilter.frequency.value = 45;
+    subBassFilter.Q.value = 0.85;
+    this.subBassFilter = subBassFilter;
+
     const filters = BAND_FREQS.map((freq, idx) => {
       const f = ctx.createBiquadFilter();
       f.type = idx === 0 ? 'lowshelf' : idx === BAND_FREQS.length - 1 ? 'highshelf' : 'peaking';
@@ -183,26 +227,72 @@ export class KordaStudioEngine {
     });
     this.filters = filters;
 
-    for (let i = 0; i < filters.length; i++) {
-      if (i === 0) eqInput.connect(filters[0]);
-      else filters[i - 1].connect(filters[i]);
+    const clarityMidFilter = ctx.createBiquadFilter();
+    clarityMidFilter.type = 'peaking';
+    clarityMidFilter.frequency.value = 3200;
+    clarityMidFilter.Q.value = 1.1;
+    this.clarityMidFilter = clarityMidFilter;
+
+    const clarityAirFilter = ctx.createBiquadFilter();
+    clarityAirFilter.type = 'highshelf';
+    clarityAirFilter.frequency.value = 11000;
+    this.clarityAirFilter = clarityAirFilter;
+
+    eqInput.connect(subBassFilter);
+    subBassFilter.connect(filters[0]);
+    for (let i = 1; i < filters.length; i++) {
+      filters[i - 1].connect(filters[i]);
     }
-    const postEq = filters[filters.length - 1];
+    filters[filters.length - 1].connect(clarityMidFilter);
+    clarityMidFilter.connect(clarityAirFilter);
+
+    // Mid-Side Stereo Widener: M = (L+R)*0.5, S = (L-R)*0.5*g -> L' = M+S, R' = M-S
+    const msSplitter = ctx.createChannelSplitter(2);
+    const midGain = ctx.createGain();
+    midGain.gain.value = 0.5;
+    const sideLGain = ctx.createGain();
+    sideLGain.gain.value = 0.5;
+    const sideRGain = ctx.createGain();
+    sideRGain.gain.value = -0.5;
+    const sideSum = ctx.createGain();
+    const sideInvert = ctx.createGain();
+    sideInvert.gain.value = -1;
+    const msMerger = ctx.createChannelMerger(2);
+
+    clarityAirFilter.connect(msSplitter);
+    msSplitter.connect(midGain, 0);
+    msSplitter.connect(midGain, 1);
+    msSplitter.connect(sideLGain, 0);
+    msSplitter.connect(sideRGain, 1);
+    sideLGain.connect(sideSum);
+    sideRGain.connect(sideSum);
+    sideSum.connect(sideInvert);
+    midGain.connect(msMerger, 0, 0);
+    midGain.connect(msMerger, 0, 1);
+    sideSum.connect(msMerger, 0, 0);
+    sideInvert.connect(msMerger, 0, 1);
+
+    this.sideLGain = sideLGain;
+    this.sideRGain = sideRGain;
+
+    const postEq = msMerger;
 
     const dryGain = ctx.createGain();
     const wetGain = ctx.createGain();
     const convolver = ctx.createConvolver();
     convolver.buffer = this.buildHallImpulse(ctx);
     const panner = ctx.createStereoPanner();
+    const makeupGainNode = ctx.createGain();
+    makeupGainNode.gain.value = 1;
     const masterGain = ctx.createGain();
     masterGain.gain.value = this.volumeValue;
 
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -1.5;
-    limiter.knee.value = 4;
-    limiter.ratio.value = 12;
+    limiter.threshold.value = -2.0;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 10;
     limiter.attack.value = 0.002;
-    limiter.release.value = 0.12;
+    limiter.release.value = 0.14;
 
     const analyserMain = ctx.createAnalyser();
     analyserMain.fftSize = 128;
@@ -220,13 +310,16 @@ export class KordaStudioEngine {
     convolver.connect(wetGain);
     dryGain.connect(panner);
     wetGain.connect(panner);
-    panner.connect(masterGain);
+    panner.connect(makeupGainNode);
+    makeupGainNode.connect(masterGain);
     masterGain.connect(limiter);
     limiter.connect(analyserMain);
     limiter.connect(splitter);
     splitter.connect(analyserL, 0);
     splitter.connect(analyserR, 1);
     analyserMain.connect(ctx.destination);
+
+    this.makeupGainNode = makeupGainNode;
 
     this.dryGain = dryGain;
     this.wetGain = wetGain;
@@ -299,12 +392,19 @@ export class KordaStudioEngine {
   applyEq(eq: KordaEqConfig): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    const feel = computeSensoryDspParams(eq);
     if (this.eqInput) {
       this.eqInput.gain.setTargetAtTime(computeEqHeadroomGain(eq.bands, eq.enabled), now, 0.015);
     }
+    this.subBassFilter?.gain.setTargetAtTime(feel.subBassDb, now, 0.018);
     this.filters.forEach((f, i) => {
       f.gain.setTargetAtTime(eq.enabled ? eq.bands[i] ?? 0 : 0, now, 0.015);
     });
+    this.clarityMidFilter?.gain.setTargetAtTime(feel.clarityMidDb, now, 0.018);
+    this.clarityAirFilter?.gain.setTargetAtTime(feel.clarityAirDb, now, 0.018);
+    this.sideLGain?.gain.setTargetAtTime(0.5 * feel.sideGain, now, 0.02);
+    this.sideRGain?.gain.setTargetAtTime(-0.5 * feel.sideGain, now, 0.02);
+    this.makeupGainNode?.gain.setTargetAtTime(feel.makeupGain, now, 0.02);
     if (this.dryGain && this.wetGain && this.panner) {
       if (this.orbitTimer !== null) {
         window.clearInterval(this.orbitTimer);

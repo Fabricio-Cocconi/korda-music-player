@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Disc3, Heart, ListMusic, Repeat, Shuffle, Sliders } from 'lucide-react';
+import { Disc3, Heart, ListMusic, MoreHorizontal, Repeat, Shuffle, Sliders } from 'lucide-react';
 import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
 import { useKorda } from '../state/kordaContext';
+import { computeWaveHeights } from './VinylTurntableScreen';
 
 export function formatMmSs(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -10,12 +11,13 @@ export function formatMmSs(ms: number): string {
 }
 
 export type NowPlayingMode = 'VOL' | 'SCRUB' | 'ACTIONS';
+export type NowPlayingAction = 'SHUFFLE' | 'REPEAT' | 'LIKE' | 'CASSETTE' | 'LYRICS' | 'EQ' | 'MORE';
 
 interface Mp3NowPlayingProps {
   wheelMode: NowPlayingMode;
   actionCursor: number;
   showVolume: boolean;
-  onTriggerAction: (action: 'SHUFFLE' | 'REPEAT' | 'LIKE' | 'CASSETTE' | 'LYRICS' | 'EQ') => void;
+  onTriggerAction: (action: NowPlayingAction) => void;
 }
 
 export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
@@ -25,7 +27,7 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
   onTriggerAction,
 }) => {
   const { skin, currentTrack, playing, positionMs, durationMs, volume, shuffle, repeat, isLiked, seekTo } = useKorda();
-  const [bars, setBars] = useState<number[]>(Array.from({ length: 16 }, () => 0.12));
+  const [wave, setWave] = useState<number[]>(() => computeWaveHeights([], 0, false, 28));
   const [artFailed, setArtFailed] = useState(false);
   const artUrl = resolveTrackArtwork(currentTrack);
 
@@ -35,13 +37,15 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
 
   useEffect(() => {
     if (!playing) {
-      setBars(Array.from({ length: 16 }, () => 0.12));
+      setWave(computeWaveHeights([], 0, false, 28));
       return;
     }
     let raf = 0;
+    let phase = 0;
     const tick = () => {
+      phase += 0.055;
       const m = studioEngine.getMeterFrame();
-      setBars(m.bins.slice(0, 16).map((b) => Math.max(0.14, b)));
+      setWave(computeWaveHeights(m.bins, phase, true, 28));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -51,13 +55,14 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
   const liked = currentTrack ? isLiked(currentTrack.id) : false;
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
-  const actions: Array<{ id: 'SHUFFLE' | 'REPEAT' | 'LIKE' | 'CASSETTE' | 'LYRICS' | 'EQ'; icon: React.ReactNode; active: boolean; title: string }> = [
+  const actions: Array<{ id: NowPlayingAction; icon: React.ReactNode; active: boolean; title: string }> = [
     { id: 'SHUFFLE', icon: <Shuffle size={14} />, active: shuffle, title: 'Aleatorio' },
     { id: 'REPEAT', icon: <Repeat size={14} />, active: repeat !== 'OFF', title: 'Repetir' },
     { id: 'LIKE', icon: <Heart size={14} fill={liked ? skin.vuPeak : 'none'} />, active: liked, title: 'Me gusta' },
     { id: 'CASSETTE', icon: <Disc3 size={14} />, active: false, title: 'Estudio Cassette & VU (T)' },
     { id: 'LYRICS', icon: <ListMusic size={14} />, active: false, title: 'Letras sincronizadas' },
     { id: 'EQ', icon: <Sliders size={14} />, active: false, title: 'Ecualizador 5B' },
+    { id: 'MORE', icon: <MoreHorizontal size={15} />, active: false, title: 'Más opciones' },
   ];
 
   return (
@@ -102,20 +107,58 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
         </div>
       </div>
 
-      {/* Live 16-Band Mini Spectrum */}
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 22, padding: '0 10px' }}>
-        {bars.map((v, i) => (
-          <div
-            key={i}
-            style={{
-              flex: 1,
-              height: `${Math.round(v * 100)}%`,
-              borderRadius: 2,
-              background: v > 0.8 ? skin.vuPeak : `linear-gradient(180deg, ${skin.accent}, ${skin.accentAlt})`,
-              transition: 'height 55ms linear',
-            }}
-          />
-        ))}
+      {/* Live Dotted Dual-Wave Oscilloscope */}
+      <div
+        style={{
+          position: 'relative',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 3,
+          height: 26,
+          padding: '0 8px',
+        }}
+      >
+        {wave.map((v, i) => {
+          const offsetPx = playing ? Math.round((v - 0.1) * 9) : 0;
+          return (
+            <div
+              key={i}
+              style={{
+                flex: 1,
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: playing ? Math.max(2, offsetPx) : 0,
+                transition: 'gap 65ms linear',
+              }}
+            >
+              <span
+                style={{
+                  width: 3,
+                  height: 3,
+                  borderRadius: '50%',
+                  background: playing ? (v > 0.72 ? skin.vuPeak : skin.accent) : 'rgba(255,255,255,0.22)',
+                  boxShadow: playing && v > 0.5 ? `0 0 6px ${skin.accent}` : 'none',
+                  opacity: playing ? 0.65 + v * 0.35 : 0.45,
+                }}
+              />
+              {playing && (
+                <span
+                  style={{
+                    width: 2.5,
+                    height: 2.5,
+                    borderRadius: '50%',
+                    background: skin.accentAlt,
+                    opacity: 0.42 + v * 0.45,
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {/* Volume Bar Overlay OR Scrub Timeline */}
@@ -152,8 +195,8 @@ export const Mp3NowPlaying: React.FC<Mp3NowPlayingProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(6, 1fr)',
-          gap: 5,
+          gridTemplateColumns: 'repeat(7, 1fr)',
+          gap: 3,
           padding: 4,
           borderRadius: 12,
           background: skin.screenPanel,

@@ -7,27 +7,27 @@ interface KordaBootSplashProps {
 }
 
 export const KordaBootSplash: React.FC<KordaBootSplashProps> = ({ skin, onComplete }) => {
-  const [phase, setPhase] = useState<'ENTER' | 'HOLD' | 'ZOOM'>('ENTER');
+  const [phase, setPhase] = useState<'SLIT' | 'HOLD' | 'ZOOM'>('SLIT');
   const [barFull, setBarFull] = useState(false);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
-    const tEnter = window.setTimeout(() => {
+    const tHold = window.setTimeout(() => {
       setPhase('HOLD');
       setBarFull(true);
-    }, 40);
-    const tZoom = window.setTimeout(() => setPhase('ZOOM'), 950);
+    }, 300);
+    const tZoom = window.setTimeout(() => setPhase('ZOOM'), 1180);
     const tDone = window.setTimeout(() => {
       if (!completedRef.current) {
         completedRef.current = true;
         onCompleteRef.current();
       }
-    }, 1430);
+    }, 1660);
 
     return () => {
-      window.clearTimeout(tEnter);
+      window.clearTimeout(tHold);
       window.clearTimeout(tZoom);
       window.clearTimeout(tDone);
     };
@@ -45,11 +45,12 @@ export const KordaBootSplash: React.FC<KordaBootSplashProps> = ({ skin, onComple
   };
 
   const isZooming = phase === 'ZOOM';
-  const isEntered = phase !== 'ENTER';
+  const isSlit = phase === 'SLIT';
 
   return (
     <div
       onClick={triggerFastZoom}
+      className={isSlit ? 'korda-oled-slit-in' : undefined}
       style={{
         position: 'absolute',
         inset: 0,
@@ -63,13 +64,13 @@ export const KordaBootSplash: React.FC<KordaBootSplashProps> = ({ skin, onComple
         padding: 20,
         pointerEvents: isZooming ? 'none' : 'auto',
         cursor: 'pointer',
-        opacity: isZooming ? 0 : isEntered ? 1 : 0.15,
-        transform: isZooming ? 'scale(2.35)' : isEntered ? 'scale(1)' : 'scale(0.84)',
+        opacity: isZooming ? 0 : 1,
+        transform: isZooming ? 'scale(2.35)' : 'scale(1)',
         filter: isZooming ? 'blur(5px)' : 'blur(0px)',
         transition:
           phase === 'ZOOM'
             ? 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1), opacity 430ms ease, filter 430ms ease'
-            : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease',
+            : undefined,
       }}
     >
       {/* Glowing Geometric Rotary Emblem */}

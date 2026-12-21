@@ -45,6 +45,8 @@ interface KordaContextValue {
   refreshRadar: () => Promise<void>;
   playTracks: (tracks: KordaTrack[], startIdx?: number) => Promise<void>;
   playNextInQueue: (track: KordaTrack) => void;
+  playFromQueueIndex: (idx: number) => Promise<void>;
+  removeFromQueue: (idx: number) => void;
   togglePlayPause: () => void;
   nextTrack: () => Promise<void>;
   previousTrack: () => Promise<void>;
@@ -493,10 +495,32 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
         playNextInQueue: (track) => {
           setQueue((prev) => {
-            if (prev.length === 0) return [track];
+            if (prev.length === 0) {
+              stateRef.current = { ...stateRef.current, queue: [track], queueIndex: 0 };
+              return [track];
+            }
             const copy = prev.filter((x) => x.id !== track.id);
-            copy.splice(Math.min(copy.length, queueIndex + 1), 0, track);
+            copy.splice(Math.min(copy.length, stateRef.current.queueIndex + 1), 0, track);
+            stateRef.current = { ...stateRef.current, queue: copy };
             return copy;
+          });
+        },
+        playFromQueueIndex: async (idx) => {
+          const q = stateRef.current.queue;
+          if (idx >= 0 && idx < q.length) {
+            await loadTrackByIndex(q, idx);
+          }
+        },
+        removeFromQueue: (idx) => {
+          const curIdx = stateRef.current.queueIndex;
+          if (idx === curIdx) return;
+          setQueue((prev) => {
+            if (idx < 0 || idx >= prev.length) return prev;
+            const nextQ = prev.filter((_, i) => i !== idx);
+            const nextIdx = idx < curIdx ? Math.max(0, curIdx - 1) : curIdx;
+            stateRef.current = { ...stateRef.current, queue: nextQ, queueIndex: nextIdx };
+            setQueueIndex(nextIdx);
+            return nextQ;
           });
         },
         togglePlayPause,

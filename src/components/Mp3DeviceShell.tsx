@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, Disc3, Play, Radio } from 'lucide-react';
+import { ChevronLeft, Disc3, Pause, Play, Power, Radio, SkipForward } from 'lucide-react';
+import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
 import { useKorda } from '../state/kordaContext';
 import { KordaWheel, type WheelAction } from './KordaWheel';
@@ -13,6 +14,10 @@ interface Mp3DeviceShellProps {
   onOpenCassette: () => void;
   onOpenRadar: () => void;
   onOpenNowPlaying: () => void;
+  showMiniDock?: boolean;
+  standby?: boolean;
+  standbyAnim?: 'CLOSING' | 'OPENING' | null;
+  onTogglePower?: () => void;
   bootSplash?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -31,16 +36,35 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
   onOpenCassette,
   onOpenRadar,
   onOpenNowPlaying,
+  showMiniDock = false,
+  standby = false,
+  standbyAnim = null,
+  onTogglePower,
   bootSplash,
   children,
 }) => {
-  const { settings, skin, playing, currentTrack } = useKorda();
+  const { settings, skin, playing, currentTrack, positionMs, durationMs, togglePlayPause, nextTrack } = useKorda();
   const [pointer, setPointer] = useState({ x: 50, y: 35 });
   const [pulse, setPulse] = useState(0);
+  const [clockText, setClockText] = useState(() =>
+    new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+  );
   const [viewport, setViewport] = useState(() => ({
     vw: typeof window !== 'undefined' ? window.innerWidth : 460,
     vh: typeof window !== 'undefined' ? window.innerHeight : 870,
   }));
+  const wallpaperMode = settings.wallpaperMode ?? 'ARTWORK';
+  const currentArtUrl = resolveTrackArtwork(currentTrack);
+  const miniProgressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+
+  useEffect(() => {
+    if (!standby) return;
+    const updateClock = () =>
+      setClockText(new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }));
+    updateClock();
+    const id = window.setInterval(updateClock, 15_000);
+    return () => window.clearInterval(id);
+  }, [standby]);
   const isSplit = settings.windowMode === 'SPLIT';
   const isAndroid =
     typeof window !== 'undefined' &&
@@ -192,13 +216,54 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
               color: skin.screenInk,
             }}
           >
+            {/* OLED Background Wallpaper Layer */}
+            {wallpaperMode === 'CUSTOM' && settings.customWallpaper ? (
+              <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
+                <img
+                  src={settings.customWallpaper}
+                  alt=""
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+                <div style={{ position: 'absolute', inset: 0, background: 'rgba(5,8,17,0.68)' }} />
+              </div>
+            ) : wallpaperMode === 'AURORA' ? (
+              <div
+                className="korda-aurora-bg"
+                style={{
+                  position: 'absolute',
+                  inset: '-18%',
+                  zIndex: 0,
+                  pointerEvents: 'none',
+                  background: `radial-gradient(circle at 28% 24%, ${skin.accent}33, transparent 52%), radial-gradient(circle at 78% 72%, ${skin.accentAlt}33, transparent 54%)`,
+                }}
+              />
+            ) : wallpaperMode === 'ARTWORK' && currentArtUrl ? (
+              <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+                <img
+                  src={currentArtUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    filter: 'blur(34px) saturate(1.4) brightness(0.42)',
+                    transform: 'scale(1.22)',
+                  }}
+                />
+                <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(6,9,18,0.62), rgba(6,9,18,0.78))' }} />
+              </div>
+            ) : null}
+
             {/* OLED Top Status Header */}
             <div
               style={{
+                position: 'relative',
+                zIndex: 2,
                 height: 36,
                 padding: '0 12px',
                 borderBottom: '1px solid rgba(255,255,255,0.08)',
-                background: 'rgba(255,255,255,0.03)',
+                background: 'rgba(255,255,255,0.04)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -269,8 +334,25 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
             </div>
 
             {/* Active OLED Screen Body */}
-            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
+            <div
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
               <div
+                className={
+                  standbyAnim === 'CLOSING'
+                    ? 'korda-oled-slit-out'
+                    : standbyAnim === 'OPENING'
+                      ? 'korda-oled-slit-in'
+                      : undefined
+                }
                 style={{
                   flex: 1,
                   minHeight: 0,
@@ -282,7 +364,180 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
               >
                 {children}
               </div>
-              {bootSplash}
+
+              {/* Persistent Mini-Player Dock */}
+              {showMiniDock && currentTrack && !standby && (
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 4,
+                    flexShrink: 0,
+                    background: 'rgba(6, 10, 20, 0.84)',
+                    backdropFilter: 'blur(12px)',
+                    borderTop: '1px solid rgba(255,255,255,0.1)',
+                  }}
+                >
+                  <div style={{ height: 2, width: '100%', background: 'rgba(255,255,255,0.08)' }}>
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${miniProgressPct}%`,
+                        background: skin.accent,
+                        transition: 'width 180ms linear',
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={onOpenNowPlaying}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        color: skin.screenInk,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 7,
+                          overflow: 'hidden',
+                          background: skin.screenPanel,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {currentArtUrl ? (
+                          <img
+                            src={currentArtUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <Disc3 size={15} color={skin.accent} />
+                        )}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {currentTrack.title}
+                        </div>
+                        <div style={{ fontSize: 10, color: skin.screenMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {currentTrack.artistDisplay}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={playing ? 'Pausar' : 'Reproducir'}
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: '50%',
+                        border: `1px solid ${skin.accent}55`,
+                        background: `${skin.accent}1f`,
+                        color: skin.accent,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {playing ? <Pause size={12} fill={skin.accent} /> : <Play size={12} fill={skin.accent} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void nextTrack()}
+                      aria-label="Siguiente"
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: '50%',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: skin.screenInk,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <SkipForward size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* OLED Standby Overlay */}
+              {standby && (
+                <button
+                  type="button"
+                  onClick={onTogglePower}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    zIndex: 40,
+                    background: '#020307',
+                    border: 'none',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    cursor: 'pointer',
+                    color: 'rgba(255,255,255,0.72)',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: "'JetBrainsMono', monospace",
+                      fontSize: 38,
+                      fontWeight: 700,
+                      letterSpacing: '0.06em',
+                      color: skin.accent,
+                      opacity: 0.78,
+                    }}
+                  >
+                    {clockText}
+                  </div>
+                  <div style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 10, letterSpacing: '0.2em', color: 'rgba(255,255,255,0.38)' }}>
+                    KORDA · STANDBY
+                  </div>
+                  {currentTrack && playing && (
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.52)', maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 4 }}>
+                      ♪ {currentTrack.title}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.28)', marginTop: 10 }}>
+                    Pulsa Power o toca aquí para encender
+                  </div>
+                </button>
+              )}
+
+              {!standby && bootSplash}
             </div>
           </div>
 
@@ -300,6 +555,35 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
               flexShrink: 0,
             }}
           >
+            {/* Hardware Power Button */}
+            {onTogglePower && (
+              <button
+                type="button"
+                onClick={onTogglePower}
+                title={standby ? 'Encender pantalla OLED' : 'Suspender pantalla OLED'}
+                aria-label={standby ? 'Encender pantalla' : 'Suspender pantalla'}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  right: 8,
+                  zIndex: 4,
+                  width: 32,
+                  height: 32,
+                  borderRadius: '50%',
+                  border: `1px solid ${standby ? skin.vuPeak : skin.wheelRim}`,
+                  background: skin.isLightBody ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)',
+                  color: standby ? skin.vuPeak : skin.wheelLegend,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: standby ? `0 0 12px ${skin.vuPeak}55` : 'inset 0 1px 1px rgba(255,255,255,0.12)',
+                }}
+              >
+                <Power size={14} />
+              </button>
+            )}
+
             <KordaWheel
               diameter={wheelDiameter}
               skin={skin}
@@ -308,7 +592,7 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
               onAction={onWheelAction}
             />
 
-            {/* Bottom Hardware Quick Pills (Unique to KORDA MP3) */}
+            {/* Bottom Hardware Quick Pills + Dual Status LEDs */}
             <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
               <button
                 type="button"
@@ -330,11 +614,37 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                 <Disc3 size={12} color={skin.accent} /> {isAndroid ? 'CINTA VU' : 'CINTA VU (T)'}
               </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: skin.accent }} />
-                <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 9.5, color: skin.wheelLegend, opacity: 0.72 }}>
-                  0-LOGIN
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      background: standby ? skin.vuPeak : skin.accent,
+                      boxShadow: standby ? `0 0 6px ${skin.vuPeak}` : `0 0 6px ${skin.accent}`,
+                    }}
+                  />
+                  <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 8.5, color: skin.wheelLegend, opacity: 0.72 }}>
+                    PWR
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      background: playing ? skin.accentAlt : 'rgba(255,255,255,0.2)',
+                      boxShadow: playing ? `0 0 ${4 + Math.round(pulse * 8)}px ${skin.accentAlt}` : 'none',
+                      transform: `scale(${playing ? 0.85 + pulse * 0.45 : 0.8})`,
+                      transition: 'transform 80ms linear',
+                    }}
+                  />
+                  <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 8.5, color: skin.wheelLegend, opacity: 0.72 }}>
+                    AUD
+                  </span>
+                </div>
               </div>
 
               <button

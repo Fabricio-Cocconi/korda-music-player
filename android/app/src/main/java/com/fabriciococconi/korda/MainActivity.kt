@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,6 +32,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var server: KordaLocalServer
     private lateinit var webView: WebView
     private var pendingPickId: String? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val openImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb != null) {
+            cb.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        }
+    }
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -89,7 +102,23 @@ class MainActivity : ComponentActivity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
             addJavascriptInterface(KordaJsBridge(), "__KORDA_ANDROID__")
-            webChromeClient = android.webkit.WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?,
+                ): Boolean {
+                    this@MainActivity.filePathCallback?.onReceiveValue(null)
+                    this@MainActivity.filePathCallback = filePathCallback
+                    return try {
+                        openImageLauncher.launch("image/*")
+                        true
+                    } catch (_: Exception) {
+                        this@MainActivity.filePathCallback = null
+                        false
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val u = request?.url ?: return false

@@ -41,3 +41,124 @@ input::placeholder {
   color: inherit;
   opacity: 0.55;
 }
+
+@keyframes kordaSlideInForward {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kordaSlideInBack {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kordaModalUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kordaVinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kordaAuroraDrift {
+  0% {
+    transform: scale(1.08) translate3d(-3%, -2%, 0);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.22) translate3d(4%, 3%, 0);
+    opacity: 0.94;
+  }
+  100% {
+    transform: scale(1.08) translate3d(-3%, -2%, 0);
+    opacity: 0.72;
+  }
+}
+
+@keyframes kordaOledSlitIn {
+  0% {
+    opacity: 0.25;
+    transform: scaleY(0.015) scaleX(0.35);
+    filter: brightness(2.6);
+  }
+  38% {
+    opacity: 1;
+    transform: scaleY(0.015) scaleX(1);
+    filter: brightness(2.2);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes kordaOledSlitOut {
+  0% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+    filter: brightness(1);
+  }
+  62% {
+    opacity: 0.95;
+    transform: scaleY(0.015) scaleX(1);
+    filter: brightness(2.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.015) scaleX(0.06);
+    filter: brightness(3);
+  }
+}
+
+.korda-view-forward {
+  animation: kordaSlideInForward 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.korda-view-back {
+  animation: kordaSlideInBack 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.korda-modal-up {
+  animation: kordaModalUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.korda-vinyl-disc {
+  animation: kordaVinylSpin 4.2s linear infinite;
+}
+
+.korda-aurora-bg {
+  animation: kordaAuroraDrift 11s ease-in-out infinite;
+}
+
+.korda-oled-slit-in {
+  animation: kordaOledSlitIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.korda-oled-slit-out {
+  animation: kordaOledSlitOut 300ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
