@@ -260,9 +260,11 @@ function registerIpc(): void {
       if (!hit) {
         return { ok: false, errorMessage: 'No se pudo obtener el stream de audio de esta pista.' };
       }
+      const base = proxy.remoteStreamUrl(hit.resolvedVideoId, opts?.preferAac);
+      const sep = base.includes('?') ? '&' : '?';
       return {
         ok: true,
-        proxyUrl: `${proxy.remoteStreamUrl(hit.resolvedVideoId)}?t=${Date.now()}`,
+        proxyUrl: `${base}${sep}t=${Date.now()}`,
         mimeType: hit.stream.mimeType,
         quality: hit.stream.quality,
       };
@@ -294,21 +296,38 @@ function registerIpc(): void {
 
   ipcMain.handle('korda:offline-save', async (_e, track: KordaTrack) => {
     try {
-      const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, { preferAac: true });
-      if (!hit) {
-        return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: 'No se pudo resolver audio para descargar.' };
+      const attemptSave = async (forceRefresh: boolean) => {
+        const hit = await resolveTrackStreamWithFallback(
+          track,
+          resolver,
+          catalog,
+          forceRefresh ? { forceRefresh: true } : undefined,
+        );
+        if (!hit) {
+          return { ok: false as const, status: 0, errorMessage: 'No se pudo resolver audio para descargar.' };
+        }
+        const res = await fetch(hit.stream.url, {
+          headers: { 'User-Agent': hit.stream.userAgent, 'Accept-Encoding': 'identity' },
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (!res.ok) {
+          void res.body?.cancel().catch(() => {});
+          return { ok: false as const, status: res.status, errorMessage: `Error al descargar (${res.status}).` };
+        }
+        const arr = await res.arrayBuffer();
+        const buf = Buffer.from(arr);
+        const mime = res.headers.get('content-type') ?? hit.stream.mimeType;
+        return { ok: true as const, offlineTracks: store.saveOfflineBuffer(track, buf, mime) };
+      };
+
+      const first = await attemptSave(false);
+      if (first.ok) return first;
+      if (first.status === 403 || first.status === 410) {
+        const retry = await attemptSave(true);
+        if (retry.ok) return retry;
+        return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: retry.errorMessage };
       }
-      const res = await fetch(hit.stream.url, {
-        headers: { 'User-Agent': hit.stream.userAgent, 'Accept-Encoding': 'identity' },
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (!res.ok) {
-        return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: `Error al descargar (${res.status}).` };
-      }
-      const arr = await res.arrayBuffer();
-      const buf = Buffer.from(arr);
-      const mime = res.headers.get('content-type') ?? hit.stream.mimeType;
-      return { ok: true, offlineTracks: store.saveOfflineBuffer(track, buf, mime) };
+      return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: first.errorMessage };
     } catch {
       return { ok: false, offlineTracks: store.getOfflineTracks(), errorMessage: 'No se pudo guardar la pista offline.' };
     }

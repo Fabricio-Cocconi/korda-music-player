@@ -43,6 +43,7 @@ interface MobilePersistedState {
   settings: KordaSettings;
 }
 
+const ANDROID_APP_VERSION = '1.4.1';
 const STORAGE_KEY = 'korda-mobile-state-v1';
 const PHONE_FOLDER_LABEL = 'Teléfono · Canciones elegidas';
 
@@ -376,7 +377,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       if (!updateTriggered) {
         updateTriggered = true;
         window.setTimeout(() => {
-          void checkForUpdates('1.4.0', { platform: 'android', httpFetch }).then((info) => {
+          void checkForUpdates(ANDROID_APP_VERSION, { platform: 'android', httpFetch }).then((info) => {
             if (info.hasUpdate) updateListeners.forEach((cb) => cb(info));
           });
         }, 4500);
@@ -745,33 +746,47 @@ export function installKordaMobileBridgeIfNeeded(): void {
         if (!host) {
           return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: 'Modo offline disponible en la app instalada.' };
         }
-        const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, { preferAac: true });
-        if (!hit) {
-          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: 'No se pudo resolver audio para descargar.' };
-        }
-        const res = await globalThis.fetch('/api/offline-save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Korda-Token': token },
-          body: JSON.stringify({
-            key: track.providerKey,
-            url: hit.stream.url,
-            userAgent: hit.stream.userAgent,
-            mimeType: hit.stream.mimeType,
-          }),
-        });
-        const payload = (await res.json()) as { ok?: boolean; sizeBytes?: number; mimeType?: string; error?: string };
-        if (!payload.ok) {
-          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: payload.error ?? 'Error al guardar offline.' };
-        }
-        const entry: KordaOfflineEntry = {
-          track,
-          savedAt: Date.now(),
-          sizeBytes: payload.sizeBytes ?? 0,
-          mimeType: payload.mimeType ?? hit.stream.mimeType,
+        const attemptSave = async (forceRefresh: boolean) => {
+          const hit = await resolveTrackStreamWithFallback(track, resolver, catalog, {
+            preferAac: true,
+            ...(forceRefresh ? { forceRefresh: true } : {}),
+          });
+          if (!hit) {
+            return { ok: false as const, error: 'No se pudo resolver audio para descargar.' };
+          }
+          const res = await globalThis.fetch('/api/offline-save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Korda-Token': token },
+            body: JSON.stringify({
+              key: track.providerKey,
+              url: hit.stream.url,
+              userAgent: hit.stream.userAgent,
+              mimeType: hit.stream.mimeType,
+            }),
+          });
+          const payload = (await res.json()) as { ok?: boolean; sizeBytes?: number; mimeType?: string; error?: string };
+          if (!payload.ok) {
+            return { ok: false as const, error: payload.error ?? 'Error al guardar offline.' };
+          }
+          const entry: KordaOfflineEntry = {
+            track,
+            savedAt: Date.now(),
+            sizeBytes: payload.sizeBytes ?? 0,
+            mimeType: payload.mimeType ?? hit.stream.mimeType,
+          };
+          state.offlineTracks = [entry, ...state.offlineTracks.filter((o) => o.track.id !== track.id)];
+          persist();
+          return { ok: true as const, offlineTracks: [...state.offlineTracks] };
         };
-        state.offlineTracks = [entry, ...state.offlineTracks.filter((o) => o.track.id !== track.id)];
-        persist();
-        return { ok: true, offlineTracks: [...state.offlineTracks] };
+
+        const first = await attemptSave(false);
+        if (first.ok) return first;
+        if (first.error === 'HTTP 403' || first.error === 'HTTP 410') {
+          const retry = await attemptSave(true);
+          if (retry.ok) return retry;
+          return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: retry.error };
+        }
+        return { ok: false, offlineTracks: [...state.offlineTracks], errorMessage: first.error };
       },
       remove: async (trackId: string) => {
         const hit = state.offlineTracks.find((o) => o.track.id === trackId);
@@ -909,8 +924,8 @@ export function installKordaMobileBridgeIfNeeded(): void {
         fetchSyncedLyrics(req, httpFetch),
     },
     app: {
-      version: async () => '1.4.0',
-      checkUpdates: () => checkForUpdates('1.4.0', { platform: 'android', httpFetch }),
+      version: async () => ANDROID_APP_VERSION,
+      checkUpdates: () => checkForUpdates(ANDROID_APP_VERSION, { platform: 'android', httpFetch }),
       openExternal: async (rawUrl: string) => {
         try {
           const parsed = new URL(rawUrl);

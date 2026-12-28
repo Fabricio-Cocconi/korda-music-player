@@ -10,6 +10,25 @@ interface CoverCarouselScreenProps {
 }
 
 export const CoverCarouselScreen: React.FC<CoverCarouselScreenProps> = ({ tracks, cursor, skin, onSelectIndex }) => {
+  if (tracks.length === 0) {
+    return (
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+          textAlign: 'center',
+          color: skin.screenMuted,
+          fontSize: 13,
+        }}
+      >
+        Sin carátulas disponibles todavía
+      </div>
+    );
+  }
+
   const safeIdx = Math.max(0, Math.min(tracks.length - 1, cursor));
   const current = tracks[safeIdx];
 

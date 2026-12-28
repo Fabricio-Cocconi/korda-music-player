@@ -840,7 +840,14 @@ const Mp3Content: React.FC = () => {
             key: 'email',
             label: 'Contacto por correo',
             sub: 'fabriciococconidev@gmail.com',
-            onSelect: () => {},
+            onSelect: () => {
+              try {
+                void navigator.clipboard?.writeText('fabriciococconidev@gmail.com');
+              } catch {
+                // ignore clipboard failure
+              }
+              showToast('Correo copiado al portapapeles');
+            },
           },
         ];
       }
@@ -1093,11 +1100,6 @@ const Mp3Content: React.FC = () => {
   if (settings.windowMode === 'MINI') {
     return <MiniBarView />;
   }
-
-  const activeLyricIdx =
-    lyrics?.status === 'SYNCED'
-      ? lyrics.lines.reduce((best, line, idx) => (line.startMs <= positionMs + 150 ? idx : best), 0)
-      : -1;
 
   return (
     <Mp3DeviceShell

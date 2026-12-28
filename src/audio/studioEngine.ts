@@ -168,6 +168,7 @@ export class KordaStudioEngine {
   }
 
   private async playDirectUrl(url: string, isLive: boolean): Promise<void> {
+    const wasDirect = this.directMode;
     this.directMode = true;
     const audio = this.ensureDirectAudio();
     audio.volume = this.volumeValue;
@@ -189,6 +190,19 @@ export class KordaStudioEngine {
       this.lastMediaError = '';
     } catch (err) {
       this.captureMediaError(audio, err);
+      if (!wasDirect) {
+        this.directMode = false;
+        try {
+          if (this.directHls) {
+            this.directHls.destroy();
+            this.directHls = null;
+          }
+          audio.pause();
+          audio.removeAttribute('src');
+        } catch {
+          // ignore cleanup error
+        }
+      }
       throw err;
     }
   }
@@ -368,7 +382,7 @@ export class KordaStudioEngine {
       });
       audio.addEventListener('error', () => {
         if (this.activeDeck === idx && !this.switching && audio.getAttribute('src')) {
-          this.onErrorCb?.(audio.error?.message || 'MEDIA_ERROR');
+          this.onErrorCb?.(this.captureMediaError(audio));
         }
       });
       return { audio, gain, hls: null };

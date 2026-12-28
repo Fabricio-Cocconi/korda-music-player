@@ -12,8 +12,8 @@ android {
     applicationId = "com.fabriciococconi.korda"
     minSdk = 26
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.4.0"
+    versionCode = 9
+    versionName = "1.4.1"
   }
 
   val keystorePath = (project.findProperty("kordaKeystore") as String?)

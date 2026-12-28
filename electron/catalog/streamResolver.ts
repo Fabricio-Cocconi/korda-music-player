@@ -117,45 +117,67 @@ export class StreamResolver {
     this.defaultPreferAac = Boolean(opts?.preferAac);
   }
 
-  getCached(videoId: string, preferAac = this.defaultPreferAac): ResolvedAudioStream | undefined {
+  getCached(videoId: string, preferAac?: boolean): ResolvedAudioStream | undefined {
     const hit = this.cache.get(videoId);
-    if (hit && Date.now() < hit.until && hit.preferAac === preferAac) return hit.stream;
-    if (hit && Date.now() >= hit.until) this.cache.delete(videoId);
+    if (!hit) return undefined;
+    if (Date.now() >= hit.until) {
+      this.cache.delete(videoId);
+      return undefined;
+    }
+    if (preferAac === undefined || hit.preferAac === preferAac) return hit.stream;
     return undefined;
   }
 
-  forget(videoId: string): void {
+  invalidateVisitorData(clientName?: string): void {
+    if (clientName) {
+      this.visitorDataByClient.delete(clientName);
+    } else {
+      this.visitorDataByClient.clear();
+    }
+  }
+
+  forget(videoId: string, clearVisitorData = false): void {
     this.cache.delete(videoId);
+    if (clearVisitorData) {
+      this.invalidateVisitorData();
+    }
   }
 
   async resolve(videoId: string, opts?: { forceRefresh?: boolean; preferAac?: boolean }): Promise<ResolvedAudioStream | null> {
     const preferAac = opts?.preferAac ?? this.defaultPreferAac;
     if (opts?.forceRefresh) {
-      this.forget(videoId);
+      this.forget(videoId, true);
     } else {
       const cached = this.getCached(videoId, preferAac);
       if (cached) return cached;
     }
 
     for (const profile of CLIENT_PROFILES) {
-      const candidate = await this.tryProfile(profile, videoId, preferAac);
-      if (candidate) {
-        const maxCacheUntil = Date.now() + 5 * 60_000;
-        const until = candidate.expiresAtMs ? Math.min(maxCacheUntil, candidate.expiresAtMs - 60_000) : maxCacheUntil;
-        this.cache.set(videoId, { stream: candidate, until, preferAac });
-        if (this.cache.size > 64) {
-          const oldest = this.cache.keys().next().value;
-          if (oldest) this.cache.delete(oldest);
+      const maxAttempts = profile.clientName === 'VISIONOS' ? 3 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const forceFreshVisitorData = attempt > 0;
+        if (forceFreshVisitorData) {
+          this.invalidateVisitorData(profile.clientName);
         }
-        return candidate;
+        const candidate = await this.tryProfile(profile, videoId, preferAac, forceFreshVisitorData);
+        if (candidate) {
+          const maxCacheUntil = Date.now() + 5 * 60_000;
+          const until = candidate.expiresAtMs ? Math.min(maxCacheUntil, candidate.expiresAtMs - 60_000) : maxCacheUntil;
+          this.cache.set(videoId, { stream: candidate, until, preferAac });
+          if (this.cache.size > 64) {
+            const oldest = this.cache.keys().next().value;
+            if (oldest) this.cache.delete(oldest);
+          }
+          return candidate;
+        }
       }
     }
     return null;
   }
 
-  private async ensureVisitorData(profile: ClientProfile): Promise<string | undefined> {
+  private async ensureVisitorData(profile: ClientProfile, forceFresh = false): Promise<string | undefined> {
     const hit = this.visitorDataByClient.get(profile.clientName);
-    if (hit && Date.now() - hit.fetchedAt < 4 * 60 * 60_000) {
+    if (!forceFresh && hit && Date.now() - hit.fetchedAt < 4 * 60 * 60_000) {
       return hit.value;
     }
     try {
@@ -195,11 +217,16 @@ export class StreamResolver {
     return hit?.value;
   }
 
-  private async tryProfile(profile: ClientProfile, videoId: string, preferAac: boolean): Promise<ResolvedAudioStream | null> {
+  private async tryProfile(
+    profile: ClientProfile,
+    videoId: string,
+    preferAac: boolean,
+    forceFreshVisitorData = false,
+  ): Promise<ResolvedAudioStream | null> {
     const desc = profile.needsCipher ? await this.cipherSolver.getPlayerDescriptor() : null;
     if (profile.needsCipher && !desc) return null;
 
-    const visitorData = await this.ensureVisitorData(profile);
+    const visitorData = await this.ensureVisitorData(profile, forceFreshVisitorData);
     try {
       const res = await this.httpFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
@@ -330,10 +357,14 @@ export class StreamResolver {
   private async probeRange(url: string, userAgent: string): Promise<boolean> {
     try {
       const res = await this.httpFetch(url, {
-        headers: { 'User-Agent': userAgent, Range: 'bytes=0-1' },
+        headers: { 'User-Agent': userAgent, Range: 'bytes=0-', 'Accept-Encoding': 'identity' },
         signal: AbortSignal.timeout(5000),
       });
-      return res.status === 200 || res.status === 206;
+      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+      void res.body?.cancel().catch(() => {});
+      if (res.status !== 200 && res.status !== 206) return false;
+      if (contentType.startsWith('text/')) return false;
+      return true;
     } catch {
       return false;
     }

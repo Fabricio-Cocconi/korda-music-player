@@ -111,6 +111,7 @@ describe('KORDA Core, DSP & Persistence', () => {
     try {
       const store = new KordaStore(tmp);
       const mockResolver = {
+        getCached: () => undefined,
         resolve: async (videoId: string) => ({
           url: `http://127.0.0.1:${upstreamPort}/${videoId}`,
           userAgent: 'Korda-Test',
@@ -413,6 +414,162 @@ describe('KORDA Core, DSP & Persistence', () => {
     } finally {
       fs.rmSync(tmpA, { recursive: true, force: true });
       fs.rmSync(tmpB, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects poisoned visitorData URLs failing open-ended Range: bytes=0- and retries with fresh visitorData', async () => {
+    let visitorCalls = 0;
+    const seenVisitors: string[] = [];
+    const seenRanges: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+
+      if (url.includes('/youtubei/v1/visitor_id')) {
+        visitorCalls += 1;
+        return new Response(
+          JSON.stringify({ responseContext: { visitorData: `vd-${visitorCalls}` } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/youtubei/v1/player')) {
+        const vd = headers['X-Goog-Visitor-Id'] ?? 'none';
+        seenVisitors.push(vd);
+        return new Response(
+          JSON.stringify({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+              adaptiveFormats: [
+                {
+                  itag: 251,
+                  mimeType: 'audio/webm; codecs="opus"',
+                  bitrate: 160000,
+                  url: `https://stream.example.com/audio?vd=${vd}`,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://stream.example.com/audio')) {
+        const range = headers.Range ?? headers.range ?? '';
+        seenRanges.push(range);
+        if (url.includes('vd=vd-1')) {
+          // Simulates poisoned visitorData: 206 for bytes=0-1, 403 for open-ended bytes=0-
+          if (range === 'bytes=0-1') {
+            return new Response('ok', { status: 206, headers: { 'content-type': 'audio/webm' } });
+          }
+          return new Response('forbidden', { status: 403, headers: { 'content-type': 'text/plain' } });
+        }
+        return new Response('audio-bytes', { status: 206, headers: { 'content-type': 'audio/webm' } });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const resolver = new StreamResolver(
+      { getPlayerDescriptor: async () => null, solveChallenges: async () => null },
+      fakeFetch,
+    );
+    const resolved = await resolver.resolve('test-vid-1');
+    expect(resolved).not.toBeNull();
+    expect(resolved?.url).toContain('vd=vd-2');
+    expect(visitorCalls).toBe(2);
+    expect(seenVisitors).toEqual(['vd-1', 'vd-2']);
+    expect(seenRanges.every((r) => r === 'bytes=0-')).toBe(true);
+  });
+
+  it('supports HEAD, respects preferAac cache lookup, ignores req close before res ends, and recovers from upstream 403', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'korda-proxy-403-'));
+    let upstreamHits = 0;
+    const payload = Buffer.alloc(1024, 0x42);
+
+    const upstream = http.createServer((req, res) => {
+      upstreamHits += 1;
+      if (req.url === '/stale') {
+        res.writeHead(403, { 'Content-Type': 'text/plain', 'Content-Length': '0' });
+        res.end();
+        return;
+      }
+      if (req.url === '/fresh') {
+        res.writeHead(206, {
+          'Content-Type': 'audio/webm',
+          'Content-Range': `bytes 0-${payload.length - 1}/${payload.length}`,
+          'Content-Length': String(payload.length),
+        });
+        // Delay slightly to prove req.close before res.end does not abort the stream
+        setTimeout(() => res.end(payload), 25);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+
+    let forgottenWithVisitorData = false;
+    let resolveOptsSeen: Array<{ forceRefresh?: boolean; preferAac?: boolean } | undefined> = [];
+    let cachedUrl = `http://127.0.0.1:${upstreamPort}/stale`;
+
+    try {
+      const store = new KordaStore(tmp);
+      const mockResolver = {
+        getCached: (_id: string, preferAac?: boolean) =>
+          preferAac === false
+            ? {
+                url: cachedUrl,
+                userAgent: 'Korda-Test',
+                mimeType: 'audio/webm',
+                quality: { codec: 'OPUS' as const, bitrateKbps: 160 },
+              }
+            : undefined,
+        forget: (_id: string, clearVisitorData?: boolean) => {
+          if (clearVisitorData) forgottenWithVisitorData = true;
+          cachedUrl = `http://127.0.0.1:${upstreamPort}/fresh`;
+        },
+        resolve: async (_id: string, opts?: { forceRefresh?: boolean; preferAac?: boolean }) => {
+          resolveOptsSeen.push(opts);
+          return {
+            url: cachedUrl,
+            userAgent: 'Korda-Test',
+            mimeType: 'audio/webm',
+            quality: { codec: 'OPUS' as const, bitrateKbps: 160 },
+          };
+        },
+      } as unknown as StreamResolver;
+
+      const proxy = new AudioProxyServer(mockResolver, store);
+      await proxy.start();
+
+      // GET with ?preferAac=0 hits stale cache -> upstream 403 -> forgets with clearVisitorData -> refreshes -> 206 full payload
+      const streamUrl = proxy.remoteStreamUrl('vid-403', false);
+      const getRes = await fetch(streamUrl, { headers: { Range: 'bytes=0-' } });
+      expect(getRes.status).toBe(206);
+      expect(getRes.headers.get('access-control-allow-methods')).toContain('HEAD');
+      expect(getRes.headers.get('access-control-expose-headers')).toContain('Content-Range');
+      expect((await getRes.arrayBuffer()).byteLength).toBe(payload.length);
+      expect(forgottenWithVisitorData).toBe(true);
+      expect(resolveOptsSeen).toEqual([{ forceRefresh: true, preferAac: false }]);
+      expect(upstreamHits).toBe(2);
+
+      // HEAD request returns 206 headers with empty body
+      const headRes = await fetch(streamUrl, { method: 'HEAD', headers: { Range: 'bytes=0-' } });
+      expect(headRes.status).toBe(206);
+      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+      // Local HEAD request works without body
+      const demo = store.getLocalTracks()[0];
+      const localHead = await fetch(proxy.localStreamUrl(demo.providerKey), { method: 'HEAD' });
+      expect(localHead.status).toBe(200);
+      expect(Number(localHead.headers.get('content-length'))).toBeGreaterThan(0);
+      expect((await localHead.arrayBuffer()).byteLength).toBe(0);
+
+      await proxy.stop();
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
