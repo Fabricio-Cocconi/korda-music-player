@@ -1,9 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Disc3 } from 'lucide-react';
+import { Disc3, Image as ImageIcon } from 'lucide-react';
 import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
-import { useKorda } from '../state/kordaContext';
+import { useKorda, useKordaClock } from '../state/kordaContext';
+import { LyricCardModal } from './LyricCardModal';
 import { formatMmSs } from './Mp3NowPlaying';
+
+const OFFSET_STORAGE_KEY = 'korda-lyric-offsets-v1';
+
+function readLyricOffset(trackId?: string): number {
+  if (!trackId) return 0;
+  try {
+    const map = JSON.parse(localStorage.getItem(OFFSET_STORAGE_KEY) || '{}') as Record<string, number>;
+    const v = Number(map[trackId]);
+    return Number.isFinite(v) ? Math.max(-3000, Math.min(3000, v)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLyricOffset(trackId: string, ms: number): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(OFFSET_STORAGE_KEY) || '{}') as Record<string, number>;
+    if (ms === 0) delete map[trackId];
+    else map[trackId] = ms;
+    localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface WordProgress {
   word: string;
@@ -32,13 +57,27 @@ export function computeWordProgress(text: string, lineProgress: number): WordPro
 }
 
 export const DynamicLyricsScreen: React.FC = () => {
-  const { skin, currentTrack, playing, positionMs, durationMs, lyrics, lyricsLoading, seekTo } = useKorda();
+  const { skin, currentTrack, playing, lyrics, lyricsLoading, seekTo } = useKorda();
+  const { positionMs, durationMs } = useKordaClock();
   const [energy, setEnergy] = useState(0.08);
   const [midEnergy, setMidEnergy] = useState(0.06);
   const [artFailed, setArtFailed] = useState(false);
   const [livePosMs, setLivePosMs] = useState(positionMs);
+  const [offsetMs, setOffsetMs] = useState(() => readLyricOffset(currentTrack?.id));
+  const [cardOpen, setCardOpen] = useState(false);
+  const [cardToast, setCardToast] = useState<string | null>(null);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const artUrl = resolveTrackArtwork(currentTrack);
+
+  useEffect(() => {
+    setOffsetMs(readLyricOffset(currentTrack?.id));
+  }, [currentTrack?.id]);
+
+  const adjustOffset = (delta: number) => {
+    const next = delta === 0 ? 0 : Math.max(-3000, Math.min(3000, offsetMs + delta));
+    setOffsetMs(next);
+    if (currentTrack?.id) writeLyricOffset(currentTrack.id, next);
+  };
 
   useEffect(() => {
     setArtFailed(false);
@@ -75,17 +114,18 @@ export const DynamicLyricsScreen: React.FC = () => {
   }, [playing]);
 
   const syncedLines = lyrics?.status === 'SYNCED' ? lyrics.lines : [];
+  const effectivePosMs = livePosMs + offsetMs;
 
   const activeIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
-    if (livePosMs < syncedLines[0].startMs - 80) return -1;
+    if (effectivePosMs < syncedLines[0].startMs - 80) return -1;
     let best = 0;
     for (let i = 0; i < syncedLines.length; i++) {
-      if (syncedLines[i].startMs <= livePosMs + 80) best = i;
+      if (syncedLines[i].startMs <= effectivePosMs + 80) best = i;
       else break;
     }
     return best;
-  }, [syncedLines, livePosMs]);
+  }, [syncedLines, effectivePosMs]);
 
   useEffect(() => {
     if (activeIdx < 0) return;
@@ -107,9 +147,9 @@ export const DynamicLyricsScreen: React.FC = () => {
     } else {
       end = Math.max(start + 3000, Math.min(durationMs || start + 4000, start + Math.max(3000, cur.text.length * 95)));
     }
-    const ratio = (livePosMs - start) / Math.max(350, end - start);
+    const ratio = (effectivePosMs - start) / Math.max(350, end - start);
     return Math.max(0, Math.min(1, ratio));
-  }, [activeIdx, syncedLines, livePosMs, durationMs]);
+  }, [activeIdx, syncedLines, effectivePosMs, durationMs]);
 
   const progressPct = durationMs > 0 ? Math.min(100, (livePosMs / durationMs) * 100) : 0;
 
@@ -209,6 +249,118 @@ export const DynamicLyricsScreen: React.FC = () => {
           {lyrics?.status === 'SYNCED' || lyrics?.status === 'PLAIN' ? lyrics.provider : formatMmSs(positionMs)}
         </span>
       </div>
+
+      {/* Lyrics Timing Offset & Shareable Card Toolbar */}
+      {(lyrics?.status === 'SYNCED' || lyrics?.status === 'PLAIN') && (
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 3,
+            padding: '0 14px 6px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: lyrics.status === 'SYNCED' ? 'space-between' : 'flex-end',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          {lyrics.status === 'SYNCED' && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                onClick={() => adjustOffset(-100)}
+                style={{
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#fff',
+                  fontFamily: "'JetBrainsMono', monospace",
+                  fontSize: 9.5,
+                  cursor: 'pointer',
+                }}
+              >
+                -0.1s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustOffset(0)}
+                title="Reiniciar desfase de letra"
+                style={{
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  border: `1px solid ${offsetMs !== 0 ? skin.accent : 'rgba(255,255,255,0.12)'}`,
+                  background: offsetMs !== 0 ? `${skin.accent}24` : 'rgba(255,255,255,0.06)',
+                  color: offsetMs !== 0 ? skin.accent : 'rgba(255,255,255,0.72)',
+                  fontFamily: "'JetBrainsMono', monospace",
+                  fontSize: 9.5,
+                  cursor: 'pointer',
+                }}
+              >
+                {offsetMs > 0 ? `+${(offsetMs / 1000).toFixed(1)}s` : `${(offsetMs / 1000).toFixed(1)}s`}
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustOffset(100)}
+                style={{
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#fff',
+                  fontFamily: "'JetBrainsMono', monospace",
+                  fontSize: 9.5,
+                  cursor: 'pointer',
+                }}
+              >
+                +0.1s
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCardOpen(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '3px 9px',
+              borderRadius: 999,
+              border: `1px solid ${skin.accent}55`,
+              background: `${skin.accent}20`,
+              color: skin.accent,
+              fontSize: 9.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <ImageIcon size={11} /> Tarjeta PNG
+          </button>
+        </div>
+      )}
+
+      {cardToast && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 46,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 10,
+            padding: '4px 10px',
+            borderRadius: 999,
+            background: 'rgba(6,10,20,0.92)',
+            border: `1px solid ${skin.accent}66`,
+            fontSize: 10,
+            fontWeight: 700,
+            color: skin.accent,
+            pointerEvents: 'none',
+          }}
+        >
+          {cardToast}
+        </div>
+      )}
 
       {/* Borderless Editorial Karaoke Stage with Vertical Edge Fade Mask */}
       <div
@@ -324,9 +476,11 @@ export const DynamicLyricsScreen: React.FC = () => {
                 style={{
                   width: '100%',
                   boxSizing: 'border-box',
-                  background: 'transparent',
-                  border: 'none',
-                  padding: '2px 0',
+                  padding: isActive ? '8px 12px' : '2px 4px',
+                  borderRadius: 14,
+                  background: isActive ? 'rgba(255,255,255,0.09)' : 'transparent',
+                  border: isActive ? `1px solid ${skin.accent}33` : '1px solid transparent',
+                  backdropFilter: isActive ? 'blur(12px)' : undefined,
                   textAlign: 'left',
                   cursor: 'pointer',
                   fontFamily: "'SpaceGrotesk', 'InstrumentSans', sans-serif",
@@ -334,7 +488,7 @@ export const DynamicLyricsScreen: React.FC = () => {
                   overflowWrap: 'break-word',
                   wordBreak: 'normal',
                   filter: isActive || isNext ? 'none' : isPast ? 'blur(0.6px)' : 'blur(0.35px)',
-                  transition: 'filter 260ms ease, opacity 260ms ease',
+                  transition: 'filter 260ms ease, opacity 260ms ease, background 260ms ease, border-color 260ms ease, padding 220ms ease',
                 }}
               >
                 {isActive && words ? (
@@ -420,6 +574,25 @@ export const DynamicLyricsScreen: React.FC = () => {
       <div style={{ position: 'relative', zIndex: 2, height: 2.5, background: 'rgba(255,255,255,0.12)', flexShrink: 0 }}>
         <div style={{ width: `${progressPct}%`, height: '100%', background: 'rgba(255,255,255,0.88)', transition: 'width 180ms linear' }} />
       </div>
+
+      <LyricCardModal
+        open={cardOpen}
+        lines={
+          lyrics?.status === 'SYNCED'
+            ? lyrics.lines.map((l) => l.text)
+            : lyrics?.status === 'PLAIN'
+              ? lyrics.lines
+              : []
+        }
+        initialIndex={Math.max(0, activeIdx)}
+        track={currentTrack}
+        skin={skin}
+        onClose={() => setCardOpen(false)}
+        onExported={(msg) => {
+          setCardToast(msg);
+          window.setTimeout(() => setCardToast(null), 2200);
+        }}
+      />
     </div>
   );
 };

@@ -184,6 +184,50 @@ export type KordaSkinId =
 export type KordaWindowMode = 'HANDHELD' | 'SPLIT' | 'MINI';
 export type KordaWallpaperMode = 'ARTWORK' | 'AURORA' | 'CUSTOM' | 'NONE';
 
+export interface KordaRemixConfig {
+  preset: string;
+  speed: number; // 0.50..1.75
+  preservePitch: boolean;
+  reverb: number; // 0..100
+  lofi: number; // 0..100 (lowpass warmth)
+}
+
+export interface KordaAbLoop {
+  aMs: number | null;
+  bMs: number | null;
+}
+
+export interface SponsorSegment {
+  startMs: number;
+  endMs: number;
+  category: string;
+}
+
+export interface KordaSavedQueue {
+  id: string;
+  name: string;
+  tracks: KordaTrack[];
+  index: number;
+  updatedAt: number;
+}
+
+export const REMIX_PRESETS: Record<string, Omit<KordaRemixConfig, 'preset'>> = {
+  Normal: { speed: 1.0, preservePitch: true, reverb: 0, lofi: 0 },
+  'Slowed + Reverb': { speed: 0.84, preservePitch: false, reverb: 62, lofi: 14 },
+  Nightcore: { speed: 1.24, preservePitch: false, reverb: 12, lofi: 0 },
+  '432 Hz': { speed: 0.9818, preservePitch: false, reverb: 16, lofi: 0 },
+  'Lo-Fi Radio': { speed: 0.94, preservePitch: true, reverb: 34, lofi: 68 },
+  Submarino: { speed: 0.88, preservePitch: false, reverb: 78, lofi: 84 },
+};
+
+export const DEFAULT_KORDA_REMIX: KordaRemixConfig = {
+  preset: 'Normal',
+  speed: 1.0,
+  preservePitch: true,
+  reverb: 0,
+  lofi: 0,
+};
+
 export interface KordaSettings {
   skin: KordaSkinId;
   windowMode: KordaWindowMode;
@@ -193,6 +237,9 @@ export interface KordaSettings {
   clickSound: boolean;
   startupSound: boolean;
   shimmer: boolean;
+  dynamicAccent?: boolean;
+  wheelCollapsed?: boolean;
+  sponsorBlock?: boolean;
   wallpaperMode?: KordaWallpaperMode;
   customWallpaper?: string;
   eq: KordaEqConfig;
@@ -257,6 +304,9 @@ export const DEFAULT_KORDA_SETTINGS: KordaSettings = {
   clickSound: true,
   startupSound: true,
   shimmer: false,
+  dynamicAccent: true,
+  wheelCollapsed: false,
+  sponsorBlock: true,
   wallpaperMode: 'ARTWORK',
   eq: {
     enabled: false,

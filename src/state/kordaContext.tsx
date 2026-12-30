@@ -1,11 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_KORDA_REMIX,
   DEFAULT_KORDA_SETTINGS,
   resolveTrackArtwork,
+  type KordaAbLoop,
   type KordaEqConfig,
   type KordaListeningStats,
   type KordaOfflineEntry,
   type KordaPlaylist,
+  type KordaRemixConfig,
+  type KordaSavedQueue,
   type KordaSettings,
   type KordaShelf,
   type KordaSkinId,
@@ -13,18 +17,28 @@ import {
   type KordaTrack,
   type KordaWindowMode,
   type LyricsPayload,
+  type SponsorSegment,
 } from '../../shared/kordaTypes';
+import { findActiveSponsorSkip } from '../../electron/catalog/sponsorBlock';
 import { studioEngine } from '../audio/studioEngine';
+import { computeEffectiveSkin, extractDynamicTone, type DynamicTone } from '../theme/dynamicTone';
 import { KORDA_SKINS, type KordaSkin } from '../theme/skins';
 
 export type RepeatMode = 'OFF' | 'ALL' | 'ONE';
 export type SleepTimerMode = 'OFF' | 'END_OF_TRACK' | 'MINUTES';
+
+export interface KordaClockValue {
+  positionMs: number;
+  durationMs: number;
+}
 
 interface KordaContextValue {
   ready: boolean;
   appVersion: string;
   settings: KordaSettings;
   skin: KordaSkin;
+  baseSkin: KordaSkin;
+  dynamicTintSurface: string | null;
   folders: string[];
   localTracks: KordaTrack[];
   likedTracks: KordaTrack[];
@@ -42,14 +56,28 @@ interface KordaContextValue {
   queueIndex: number;
   currentTrack: KordaTrack | null;
   playing: boolean;
-  positionMs: number;
-  durationMs: number;
   volume: number;
   shuffle: boolean;
   repeat: RepeatMode;
   lyrics: LyricsPayload | null;
   lyricsLoading: boolean;
   streamError: string | null;
+  remix: KordaRemixConfig;
+  abLoop: KordaAbLoop;
+  sponsorSegments: SponsorSegment[];
+  sponsorNotice: string | null;
+  savedQueues: KordaSavedQueue[];
+  activeQueueId: string;
+  updateRemix: (patch: Partial<KordaRemixConfig>) => void;
+  resetRemix: () => void;
+  setLoopA: () => void;
+  setLoopB: () => void;
+  clearAbLoop: () => void;
+  createNamedQueue: (name: string) => void;
+  switchNamedQueue: (id: string) => void;
+  deleteNamedQueue: (id: string) => void;
+  getClockSnapshot: () => KordaClockValue;
+  seekByDelta: (deltaMs: number) => void;
   refreshRadar: () => Promise<void>;
   playTracks: (tracks: KordaTrack[], startIdx?: number) => Promise<void>;
   playNextInQueue: (track: KordaTrack) => void;
@@ -90,6 +118,37 @@ interface KordaContextValue {
 }
 
 const KordaContext = createContext<KordaContextValue | null>(null);
+const KordaClockContext = createContext<KordaClockValue>({ positionMs: 0, durationMs: 0 });
+
+const MULTI_QUEUE_STORAGE_KEY = 'korda-multi-queues-v1';
+
+function loadInitialSavedQueues(): { queues: KordaSavedQueue[]; activeId: string } {
+  const fallback: KordaSavedQueue = {
+    id: 'default',
+    name: 'Principal',
+    tracks: [],
+    index: 0,
+    updatedAt: Date.now(),
+  };
+  try {
+    const raw = localStorage.getItem(MULTI_QUEUE_STORAGE_KEY);
+    if (!raw) return { queues: [fallback], activeId: 'default' };
+    const parsed = JSON.parse(raw) as { queues?: KordaSavedQueue[]; activeId?: string };
+    const list = Array.isArray(parsed?.queues) && parsed.queues.length > 0 ? parsed.queues : [fallback];
+    const activeId = parsed.activeId && list.some((q) => q.id === parsed.activeId) ? parsed.activeId : list[0].id;
+    return { queues: list, activeId };
+  } catch {
+    return { queues: [fallback], activeId: 'default' };
+  }
+}
+
+function persistSavedQueues(queues: KordaSavedQueue[], activeId: string): void {
+  try {
+    localStorage.setItem(MULTI_QUEUE_STORAGE_KEY, JSON.stringify({ queues, activeId }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [ready, setReady] = useState(false);
@@ -112,24 +171,41 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [queue, setQueue] = useState<KordaTrack[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [positionMs, setPositionMs] = useState(0);
-  const [durationMs, setDurationMs] = useState(0);
+  const [clock, setClock] = useState<KordaClockValue>({ positionMs: 0, durationMs: 0 });
   const [volume, setVolumeState] = useState(0.85);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('OFF');
   const [lyrics, setLyrics] = useState<LyricsPayload | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [dynamicTone, setDynamicTone] = useState<DynamicTone | null>(null);
+  const [remix, setRemix] = useState<KordaRemixConfig>({ ...DEFAULT_KORDA_REMIX });
+  const [abLoop, setAbLoop] = useState<KordaAbLoop>({ aMs: null, bMs: null });
+  const [sponsorSegments, setSponsorSegments] = useState<SponsorSegment[]>([]);
+  const [sponsorNotice, setSponsorNotice] = useState<string | null>(null);
+
+  const initialMq = useMemo(() => loadInitialSavedQueues(), []);
+  const [savedQueues, setSavedQueues] = useState<KordaSavedQueue[]>(initialMq.queues);
+  const [activeQueueId, setActiveQueueId] = useState<string>(initialMq.activeId);
+
+  const abLoopRef = useRef<KordaAbLoop>(abLoop);
+  abLoopRef.current = abLoop;
+  const sponsorSegmentsRef = useRef<SponsorSegment[]>(sponsorSegments);
+  sponsorSegmentsRef.current = sponsorSegments;
+  const skippedSponsorStartsRef = useRef<Set<number>>(new Set());
+  const sponsorNoticeTimerRef = useRef<number | null>(null);
+  const activeQueueIdRef = useRef<string>(activeQueueId);
+  activeQueueIdRef.current = activeQueueId;
 
   const stateRef = useRef({ queue, queueIndex, repeat, shuffle, settings });
   stateRef.current = { queue, queueIndex, repeat, shuffle, settings };
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const loadSeqRef = useRef(0);
   const consecutiveErrorsRef = useRef(0);
   const retriedTrackIdRef = useRef<string | null>(null);
   const positionMsRef = useRef(0);
   const durationMsRef = useRef(0);
-  positionMsRef.current = positionMs;
-  durationMsRef.current = durationMs;
   const sleepModeRef = useRef<SleepTimerMode>('OFF');
   sleepModeRef.current = sleepMode;
   const crossfadeSeqRef = useRef(-1);
@@ -139,6 +215,19 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const isAndroidHost =
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { __KORDA_ANDROID__?: unknown }).__KORDA_ANDROID__);
+
+  const updateClock = useCallback((posMs: number, durMs?: number) => {
+    positionMsRef.current = posMs;
+    if (durMs !== undefined && durMs > 0) {
+      durationMsRef.current = durMs;
+    }
+    const nextDur = durationMsRef.current;
+    setClock((prev) =>
+      Math.abs(prev.positionMs - posMs) < 16 && prev.durationMs === nextDur
+        ? prev
+        : { positionMs: posMs, durationMs: nextDur },
+    );
+  }, []);
 
   const loadTrackByIndex = useCallback(
     async (
@@ -154,13 +243,29 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       stateRef.current = { ...stateRef.current, queue: list, queueIndex: idx };
       setQueue(list);
       setQueueIndex(idx);
-      setPositionMs(0);
       positionMsRef.current = 0;
-      setDurationMs(tr.durationMs ?? 0);
       durationMsRef.current = tr.durationMs ?? 0;
+      setClock({ positionMs: 0, durationMs: tr.durationMs ?? 0 });
       setStreamError(null);
       setLyrics(null);
       setLyricsLoading(true);
+      setAbLoop({ aMs: null, bMs: null });
+      abLoopRef.current = { aMs: null, bMs: null };
+      setSponsorSegments([]);
+      sponsorSegmentsRef.current = [];
+      skippedSponsorStartsRef.current.clear();
+
+      if (tr.source === 'online' && stateRef.current.settings.sponsorBlock !== false) {
+        void window.korda.catalog
+          .sponsorSegments(tr.providerKey)
+          .then((segs) => {
+            if (loadSeqRef.current === seq && Array.isArray(segs)) {
+              setSponsorSegments(segs);
+              sponsorSegmentsRef.current = segs;
+            }
+          })
+          .catch(() => {});
+      }
 
       void window.korda.lyrics
         .lookup({
@@ -256,8 +361,7 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (q.length === 0) return;
       if (rep === 'ONE') {
         studioEngine.seekTo(0);
-        setPositionMs(0);
-        positionMsRef.current = 0;
+        updateClock(0);
         await studioEngine.play(s.eq);
         setPlaying(true);
         return;
@@ -308,7 +412,7 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       await loadTrackByIndex(q, nextIdx, { autoAdvanceOnFail: fromEnded });
     },
-    [loadTrackByIndex],
+    [loadTrackByIndex, updateClock],
   );
 
   nextTrackRef.current = nextTrack;
@@ -338,23 +442,22 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (q.length === 0) return;
     if (positionMsRef.current > 3000) {
       studioEngine.seekTo(0);
-      setPositionMs(0);
-      positionMsRef.current = 0;
+      updateClock(0);
       return;
     }
     const prevIdx = i > 0 ? i - 1 : q.length - 1;
     await loadTrackByIndex(q, prevIdx);
-  }, [loadTrackByIndex]);
+  }, [loadTrackByIndex, updateClock]);
 
   const togglePlayPause = useCallback(() => {
     studioEngine.unlockFromGesture(stateRef.current.settings.eq);
-    if (playing) {
+    if (playingRef.current) {
       studioEngine.pause();
       setPlaying(false);
     } else if (stateRef.current.queue[stateRef.current.queueIndex]) {
       void studioEngine.play(stateRef.current.settings.eq).then(() => setPlaying(true));
     }
-  }, [playing]);
+  }, []);
 
   const refreshRadar = useCallback(async () => {
     setRadarLoading(true);
@@ -369,12 +472,38 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     studioEngine.setCallbacks({
       onTime: (pos, dur) => {
-        setPositionMs(pos);
-        positionMsRef.current = pos;
-        if (dur > 0) {
-          setDurationMs(dur);
-          durationMsRef.current = dur;
+        updateClock(pos, dur > 0 ? dur : undefined);
+
+        // A-B Loop seamless segment repeat
+        const loop = abLoopRef.current;
+        if (loop.aMs !== null && loop.bMs !== null && loop.bMs > loop.aMs + 400 && pos >= loop.bMs) {
+          studioEngine.seekTo(loop.aMs);
+          updateClock(loop.aMs);
+          return;
         }
+
+        // SponsorBlock auto-skip non-music segments on YouTube Music
+        if (stateRef.current.settings.sponsorBlock !== false && sponsorSegmentsRef.current.length > 0) {
+          const skip = findActiveSponsorSkip(pos, sponsorSegmentsRef.current, skippedSponsorStartsRef.current);
+          if (skip) {
+            skippedSponsorStartsRef.current.add(skip.startMs);
+            studioEngine.seekTo(skip.endMs);
+            updateClock(skip.endMs);
+            const label =
+              skip.category === 'intro'
+                ? 'intro'
+                : skip.category === 'outro'
+                  ? 'outro'
+                  : skip.category === 'sponsor'
+                    ? 'patrocinio'
+                    : 'tramo no musical';
+            setSponsorNotice(`SponsorBlock · Saltado ${label}`);
+            if (sponsorNoticeTimerRef.current) window.clearTimeout(sponsorNoticeTimerRef.current);
+            sponsorNoticeTimerRef.current = window.setTimeout(() => setSponsorNotice(null), 2400);
+            return;
+          }
+        }
+
         const cfSec = stateRef.current.settings.crossfadeSec || 0;
         if (
           cfSec > 0 &&
@@ -404,7 +533,7 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.removeEventListener('touchstart', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
-  }, []);
+  }, [updateClock]);
 
   useEffect(() => {
     void (async () => {
@@ -486,17 +615,85 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const currentTrack = queue[queueIndex] ?? null;
-  const skin = KORDA_SKINS[settings.skin] ?? KORDA_SKINS.STUDIO_JADE;
+  const baseSkin = KORDA_SKINS[settings.skin] ?? KORDA_SKINS.STUDIO_JADE;
+
+  // Dynamic cover-art palette extraction (cached & CORS-safe)
+  useEffect(() => {
+    let alive = true;
+    const art = resolveTrackArtwork(currentTrack);
+    if (!currentTrack || !art) {
+      setDynamicTone(null);
+      return;
+    }
+    void extractDynamicTone(art, currentTrack.id).then((tone) => {
+      if (alive) setDynamicTone(tone);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [currentTrack?.id, currentTrack?.artworkUrl]);
+
+  const skin = useMemo(
+    () => computeEffectiveSkin(baseSkin, dynamicTone, settings.dynamicAccent),
+    [baseSkin, dynamicTone, settings.dynamicAccent],
+  );
+  const dynamicTintSurface = settings.dynamicAccent !== false ? dynamicTone?.tintSurface ?? null : null;
+
+  const seekTo = useCallback(
+    (ms: number) => {
+      const dur = durationMsRef.current;
+      const clamped = dur > 0 ? Math.max(0, Math.min(dur, ms)) : Math.max(0, ms);
+      studioEngine.seekTo(clamped);
+      updateClock(clamped);
+      const tr = stateRef.current.queue[stateRef.current.queueIndex];
+      if (tr) {
+        try {
+          (
+            window as unknown as {
+              __KORDA_ANDROID__?: {
+                updateMediaNotification?: (t: string, a: string, art: string, p: boolean, pos: number, dur: number) => void;
+              };
+            }
+          ).__KORDA_ANDROID__?.updateMediaNotification?.(
+            tr.title,
+            tr.artistDisplay,
+            resolveTrackArtwork(tr) ?? '',
+            playingRef.current,
+            Math.round(clamped),
+            Math.round(dur),
+          );
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [updateClock],
+  );
+
+  const seekByDelta = useCallback(
+    (deltaMs: number) => {
+      seekTo(positionMsRef.current + deltaMs);
+    },
+    [seekTo],
+  );
+
+  const getClockSnapshot = useCallback(
+    (): KordaClockValue => ({
+      positionMs: positionMsRef.current,
+      durationMs: durationMsRef.current,
+    }),
+    [],
+  );
 
   useEffect(() => {
     (window as unknown as { __kordaMediaSeek?: (ms: number) => void }).__kordaMediaSeek = (ms: number) => {
       studioEngine.seekTo(ms);
-      setPositionMs(ms);
+      updateClock(ms);
     };
     return () => {
       delete (window as unknown as { __kordaMediaSeek?: (ms: number) => void }).__kordaMediaSeek;
     };
-  }, []);
+  }, [updateClock]);
 
   useEffect(() => {
     if (!currentTrack) return;
@@ -520,8 +717,8 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         currentTrack.artistDisplay,
         artwork,
         playing,
-        Math.round(positionMs),
-        Math.round(durationMs),
+        Math.round(positionMsRef.current),
+        Math.round(durationMsRef.current),
       );
     } catch {
       // ignore non-Android
@@ -544,220 +741,498 @@ export const KordaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // ignore unsupported mediaSession actions
       }
     }
-  }, [currentTrack, playing, durationMs, togglePlayPause, previousTrack, nextTrack]);
+  }, [currentTrack, playing, togglePlayPause, previousTrack, nextTrack]);
+
+  const playTracks = useCallback(
+    async (tracks: KordaTrack[], startIdx = 0) => {
+      if (tracks.length > 0) await loadTrackByIndex(tracks, startIdx);
+    },
+    [loadTrackByIndex],
+  );
+
+  const playNextInQueue = useCallback((track: KordaTrack) => {
+    setQueue((prev) => {
+      if (prev.length === 0) {
+        stateRef.current = { ...stateRef.current, queue: [track], queueIndex: 0 };
+        return [track];
+      }
+      const copy = prev.filter((x) => x.id !== track.id);
+      copy.splice(Math.min(copy.length, stateRef.current.queueIndex + 1), 0, track);
+      stateRef.current = { ...stateRef.current, queue: copy };
+      return copy;
+    });
+  }, []);
+
+  const playFromQueueIndex = useCallback(
+    async (idx: number) => {
+      const q = stateRef.current.queue;
+      if (idx >= 0 && idx < q.length) {
+        await loadTrackByIndex(q, idx);
+      }
+    },
+    [loadTrackByIndex],
+  );
+
+  const removeFromQueue = useCallback((idx: number) => {
+    const curIdx = stateRef.current.queueIndex;
+    if (idx === curIdx) return;
+    setQueue((prev) => {
+      if (idx < 0 || idx >= prev.length) return prev;
+      const nextQ = prev.filter((_, i) => i !== idx);
+      const nextIdx = idx < curIdx ? Math.max(0, curIdx - 1) : curIdx;
+      stateRef.current = { ...stateRef.current, queue: nextQ, queueIndex: nextIdx };
+      setQueueIndex(nextIdx);
+      return nextQ;
+    });
+  }, []);
+
+  const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
+  const cycleRepeat = useCallback(
+    () => setRepeat((r) => (r === 'OFF' ? 'ALL' : r === 'ALL' ? 'ONE' : 'OFF')),
+    [],
+  );
+
+  const toggleLike = useCallback(
+    async (track: KordaTrack) => {
+      const res = await window.korda.taste.toggleLike(track);
+      setLikedTracks(res.likedTracks);
+      setTasteArtists(res.tasteArtists);
+      void refreshRadar();
+    },
+    [refreshRadar],
+  );
+
+  const isLiked = useCallback((id: string) => likedTracks.some((t) => t.id === id), [likedTracks]);
+
+  const toggleFollowArtist = useCallback(
+    async (artist: { id?: string; name: string; artworkUrl?: string }) => {
+      const updated = await window.korda.taste.toggleFollowArtist(artist);
+      setTasteArtists(updated);
+      void refreshRadar();
+    },
+    [refreshRadar],
+  );
+
+  const isArtistFollowed = useCallback(
+    (artist: { id?: string; name: string }) =>
+      tasteArtists.some(
+        (a) =>
+          Boolean(a.followed) &&
+          ((artist.id && a.id === artist.id) || a.name.toLowerCase() === artist.name.toLowerCase()),
+      ),
+    [tasteArtists],
+  );
+
+  const createPlaylist = useCallback(async (title: string, tracks: KordaTrack[]) => {
+    setPlaylists(await window.korda.taste.createPlaylist(title, tracks));
+  }, []);
+
+  const addToPlaylist = useCallback(async (playlistId: string, track: KordaTrack) => {
+    setPlaylists(await window.korda.taste.addToPlaylist(playlistId, track));
+  }, []);
+
+  const renamePlaylist = useCallback(async (playlistId: string, title: string) => {
+    setPlaylists(await window.korda.taste.renamePlaylist(playlistId, title));
+  }, []);
+
+  const removeTrackFromPlaylist = useCallback(async (playlistId: string, trackId: string) => {
+    setPlaylists(await window.korda.taste.removeFromPlaylist(playlistId, trackId));
+  }, []);
+
+  const deletePlaylist = useCallback(async (playlistId: string) => {
+    setPlaylists(await window.korda.taste.deletePlaylist(playlistId));
+  }, []);
+
+  const clearRecentSearches = useCallback(async () => {
+    setRecentSearches(await window.korda.taste.clearSearches());
+  }, []);
+
+  const recordSearch = useCallback(async (q: string) => {
+    setRecentSearches(await window.korda.taste.recordSearch(q));
+  }, []);
+
+  const isOffline = useCallback(
+    (trackId: string) => offlineTracks.some((o) => o.track.id === trackId),
+    [offlineTracks],
+  );
+
+  const saveOffline = useCallback(async (track: KordaTrack) => {
+    setOfflineSavingId(track.id);
+    try {
+      const res = await window.korda.offline.save(track);
+      setOfflineTracks(res.offlineTracks);
+      return { ok: res.ok, errorMessage: res.errorMessage };
+    } finally {
+      setOfflineSavingId(null);
+    }
+  }, []);
+
+  const removeOffline = useCallback(async (trackId: string) => {
+    setOfflineTracks(await window.korda.offline.remove(trackId));
+  }, []);
+
+  const setSleepTimer = useCallback((mode: 'OFF' | 'END_OF_TRACK' | number) => {
+    studioEngine.setFadeFactor(1);
+    if (mode === 'OFF') {
+      setSleepMode('OFF');
+      setSleepRemainingSec(0);
+    } else if (mode === 'END_OF_TRACK') {
+      setSleepMode('END_OF_TRACK');
+      setSleepRemainingSec(0);
+    } else {
+      setSleepMode('MINUTES');
+      setSleepRemainingSec(Math.max(1, Math.round(mode * 60)));
+    }
+  }, []);
+
+  const exportBackup = useCallback(() => window.korda.backup.exportFile(), []);
+
+  const importBackup = useCallback(async () => {
+    const res = await window.korda.backup.importFile();
+    if (res.ok) {
+      const boot = await window.korda.bootstrap();
+      setSettings(boot.settings);
+      setLikedTracks(boot.likedTracks);
+      setPlaylists(boot.playlists);
+      setTasteArtists(boot.tasteArtists);
+      setRecentSearches(boot.recentSearches);
+      setStats(boot.stats ?? { totalPlays: 0, totalListeningMs: 0, topTracks: [] });
+      studioEngine.applyEq(boot.settings.eq);
+      void refreshRadar();
+    }
+    return res;
+  }, [refreshRadar]);
+
+  const addFolder = useCallback(async () => {
+    const dir = await window.korda.dialogs.pickFolder();
+    if (!dir) return;
+    const res = await window.korda.local.addFolder(dir);
+    setFolders(res.folders);
+    setLocalTracks(res.tracks);
+  }, []);
+
+  const removeFolder = useCallback(async (dir: string) => {
+    const res = await window.korda.local.removeFolder(dir);
+    setFolders(res.folders);
+    setLocalTracks(res.tracks);
+  }, []);
+
+  const updateSettings = useCallback(async (patch: Partial<KordaSettings>) => {
+    const next = await window.korda.settings.update(patch);
+    setSettings(next);
+  }, []);
+
+  const setSkin = useCallback(async (s: KordaSkinId) => {
+    const next = await window.korda.settings.update({ skin: s });
+    setSettings(next);
+  }, []);
+
+  const updateEq = useCallback(async (eq: KordaEqConfig) => {
+    studioEngine.applyEq(eq);
+    const next = await window.korda.settings.update({ eq });
+    setSettings(next);
+  }, []);
+
+  const setWindowMode = useCallback(async (mode: KordaWindowMode) => {
+    const next = await window.korda.window.setMode(mode);
+    setSettings(next);
+  }, []);
+
+  const togglePin = useCallback(async () => {
+    const next = await window.korda.window.setAlwaysOnTop(!stateRef.current.settings.alwaysOnTop);
+    setSettings(next);
+  }, []);
+
+  // Sync active queue/index into Multi-Queue store
+  useEffect(() => {
+    setSavedQueues((prev) => {
+      const next = prev.map((q) =>
+        q.id === activeQueueId
+          ? { ...q, tracks: queue, index: queueIndex, updatedAt: Date.now() }
+          : q,
+      );
+      persistSavedQueues(next, activeQueueId);
+      return next;
+    });
+  }, [queue, queueIndex, activeQueueId]);
+
+  const updateRemix = useCallback((patch: Partial<KordaRemixConfig>) => {
+    setRemix((prev) => {
+      const next = { ...prev, ...patch };
+      studioEngine.applyRemix(next);
+      return next;
+    });
+  }, []);
+
+  const resetRemix = useCallback(() => {
+    const next = { ...DEFAULT_KORDA_REMIX };
+    setRemix(next);
+    studioEngine.applyRemix(next);
+  }, []);
+
+  const setLoopA = useCallback(() => {
+    const pos = Math.round(positionMsRef.current);
+    setAbLoop((prev) => {
+      const next = prev.bMs !== null && prev.bMs <= pos + 500 ? { aMs: pos, bMs: null } : { ...prev, aMs: pos };
+      abLoopRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const setLoopB = useCallback(() => {
+    const pos = Math.round(positionMsRef.current);
+    setAbLoop((prev) => {
+      const a = prev.aMs ?? 0;
+      if (pos <= a + 500) return prev;
+      const next = { aMs: a, bMs: pos };
+      abLoopRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const clearAbLoop = useCallback(() => {
+    const next = { aMs: null, bMs: null };
+    setAbLoop(next);
+    abLoopRef.current = next;
+  }, []);
+
+  const createNamedQueue = useCallback((rawName: string) => {
+    const name = rawName.trim();
+    if (!name) return;
+    const id = `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const newQueue: KordaSavedQueue = {
+      id,
+      name: name.slice(0, 24),
+      tracks: [],
+      index: 0,
+      updatedAt: Date.now(),
+    };
+    setSavedQueues((prev) => {
+      const next = [...prev, newQueue];
+      persistSavedQueues(next, id);
+      return next;
+    });
+    setActiveQueueId(id);
+    activeQueueIdRef.current = id;
+    stateRef.current = { ...stateRef.current, queue: [], queueIndex: 0 };
+    setQueue([]);
+    setQueueIndex(0);
+  }, []);
+
+  const switchNamedQueue = useCallback((id: string) => {
+    if (id === activeQueueIdRef.current) return;
+    setSavedQueues((prev) => {
+      const target = prev.find((q) => q.id === id);
+      if (!target) return prev;
+      persistSavedQueues(prev, id);
+      activeQueueIdRef.current = id;
+      setActiveQueueId(id);
+      const safeIdx = Math.max(0, Math.min(Math.max(0, target.tracks.length - 1), target.index));
+      stateRef.current = { ...stateRef.current, queue: target.tracks, queueIndex: safeIdx };
+      setQueue(target.tracks);
+      setQueueIndex(safeIdx);
+      if (target.tracks.length === 0) {
+        studioEngine.pause();
+        setPlaying(false);
+      }
+      return prev;
+    });
+  }, []);
+
+  const deleteNamedQueue = useCallback((id: string) => {
+    if (id === 'default') return;
+    setSavedQueues((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((q) => q.id !== id);
+      const nextActive = activeQueueIdRef.current === id ? next[0].id : activeQueueIdRef.current;
+      persistSavedQueues(next, nextActive);
+      if (activeQueueIdRef.current === id) {
+        const target = next[0];
+        activeQueueIdRef.current = target.id;
+        setActiveQueueId(target.id);
+        const safeIdx = Math.max(0, Math.min(Math.max(0, target.tracks.length - 1), target.index));
+        stateRef.current = { ...stateRef.current, queue: target.tracks, queueIndex: safeIdx };
+        setQueue(target.tracks);
+        setQueueIndex(safeIdx);
+      }
+      return next;
+    });
+  }, []);
+
+  const contextValue = useMemo<KordaContextValue>(
+    () => ({
+      ready,
+      appVersion,
+      settings,
+      skin,
+      baseSkin,
+      dynamicTintSurface,
+      folders,
+      localTracks,
+      likedTracks,
+      playlists,
+      tasteArtists,
+      recentSearches,
+      offlineTracks,
+      offlineSavingId,
+      stats,
+      sleepMode,
+      sleepRemainingSec,
+      radarShelves,
+      radarLoading,
+      queue,
+      queueIndex,
+      currentTrack,
+      playing,
+      volume,
+      shuffle,
+      repeat,
+      lyrics,
+      lyricsLoading,
+      streamError,
+      remix,
+      abLoop,
+      sponsorSegments,
+      sponsorNotice,
+      savedQueues,
+      activeQueueId,
+      updateRemix,
+      resetRemix,
+      setLoopA,
+      setLoopB,
+      clearAbLoop,
+      createNamedQueue,
+      switchNamedQueue,
+      deleteNamedQueue,
+      getClockSnapshot,
+      seekByDelta,
+      refreshRadar,
+      playTracks,
+      playNextInQueue,
+      playFromQueueIndex,
+      removeFromQueue,
+      togglePlayPause,
+      nextTrack,
+      previousTrack,
+      seekTo,
+      setVolume,
+      stepVolume,
+      toggleShuffle,
+      cycleRepeat,
+      toggleLike,
+      isLiked,
+      toggleFollowArtist,
+      isArtistFollowed,
+      createPlaylist,
+      addToPlaylist,
+      renamePlaylist,
+      removeTrackFromPlaylist,
+      deletePlaylist,
+      clearRecentSearches,
+      recordSearch,
+      isOffline,
+      saveOffline,
+      removeOffline,
+      setSleepTimer,
+      exportBackup,
+      importBackup,
+      addFolder,
+      removeFolder,
+      updateSettings,
+      setSkin,
+      updateEq,
+      setWindowMode,
+      togglePin,
+    }),
+    [
+      ready,
+      appVersion,
+      settings,
+      skin,
+      baseSkin,
+      dynamicTintSurface,
+      folders,
+      localTracks,
+      likedTracks,
+      playlists,
+      tasteArtists,
+      recentSearches,
+      offlineTracks,
+      offlineSavingId,
+      stats,
+      sleepMode,
+      sleepRemainingSec,
+      radarShelves,
+      radarLoading,
+      queue,
+      queueIndex,
+      currentTrack,
+      playing,
+      volume,
+      shuffle,
+      repeat,
+      lyrics,
+      lyricsLoading,
+      streamError,
+      remix,
+      abLoop,
+      sponsorSegments,
+      sponsorNotice,
+      savedQueues,
+      activeQueueId,
+      updateRemix,
+      resetRemix,
+      setLoopA,
+      setLoopB,
+      clearAbLoop,
+      createNamedQueue,
+      switchNamedQueue,
+      deleteNamedQueue,
+      getClockSnapshot,
+      seekByDelta,
+      refreshRadar,
+      playTracks,
+      playNextInQueue,
+      playFromQueueIndex,
+      removeFromQueue,
+      togglePlayPause,
+      nextTrack,
+      previousTrack,
+      seekTo,
+      setVolume,
+      stepVolume,
+      toggleShuffle,
+      cycleRepeat,
+      toggleLike,
+      isLiked,
+      toggleFollowArtist,
+      isArtistFollowed,
+      createPlaylist,
+      addToPlaylist,
+      renamePlaylist,
+      removeTrackFromPlaylist,
+      deletePlaylist,
+      clearRecentSearches,
+      recordSearch,
+      isOffline,
+      saveOffline,
+      removeOffline,
+      setSleepTimer,
+      exportBackup,
+      importBackup,
+      addFolder,
+      removeFolder,
+      updateSettings,
+      setSkin,
+      updateEq,
+      setWindowMode,
+      togglePin,
+    ],
+  );
 
   return (
-    <KordaContext.Provider
-      value={{
-        ready,
-        appVersion,
-        settings,
-        skin,
-        folders,
-        localTracks,
-        likedTracks,
-        playlists,
-        tasteArtists,
-        recentSearches,
-        offlineTracks,
-        offlineSavingId,
-        stats,
-        sleepMode,
-        sleepRemainingSec,
-        radarShelves,
-        radarLoading,
-        queue,
-        queueIndex,
-        currentTrack,
-        playing,
-        positionMs,
-        durationMs,
-        volume,
-        shuffle,
-        repeat,
-        lyrics,
-        lyricsLoading,
-        streamError,
-        refreshRadar,
-        playTracks: async (tracks, startIdx = 0) => {
-          if (tracks.length > 0) await loadTrackByIndex(tracks, startIdx);
-        },
-        playNextInQueue: (track) => {
-          setQueue((prev) => {
-            if (prev.length === 0) {
-              stateRef.current = { ...stateRef.current, queue: [track], queueIndex: 0 };
-              return [track];
-            }
-            const copy = prev.filter((x) => x.id !== track.id);
-            copy.splice(Math.min(copy.length, stateRef.current.queueIndex + 1), 0, track);
-            stateRef.current = { ...stateRef.current, queue: copy };
-            return copy;
-          });
-        },
-        playFromQueueIndex: async (idx) => {
-          const q = stateRef.current.queue;
-          if (idx >= 0 && idx < q.length) {
-            await loadTrackByIndex(q, idx);
-          }
-        },
-        removeFromQueue: (idx) => {
-          const curIdx = stateRef.current.queueIndex;
-          if (idx === curIdx) return;
-          setQueue((prev) => {
-            if (idx < 0 || idx >= prev.length) return prev;
-            const nextQ = prev.filter((_, i) => i !== idx);
-            const nextIdx = idx < curIdx ? Math.max(0, curIdx - 1) : curIdx;
-            stateRef.current = { ...stateRef.current, queue: nextQ, queueIndex: nextIdx };
-            setQueueIndex(nextIdx);
-            return nextQ;
-          });
-        },
-        togglePlayPause,
-        nextTrack,
-        previousTrack,
-        seekTo: (ms) => {
-          studioEngine.seekTo(ms);
-          setPositionMs(ms);
-          const tr = stateRef.current.queue[stateRef.current.queueIndex];
-          if (tr) {
-            try {
-              (
-                window as unknown as {
-                  __KORDA_ANDROID__?: {
-                    updateMediaNotification?: (t: string, a: string, art: string, p: boolean, pos: number, dur: number) => void;
-                  };
-                }
-              ).__KORDA_ANDROID__?.updateMediaNotification?.(
-                tr.title,
-                tr.artistDisplay,
-                resolveTrackArtwork(tr) ?? '',
-                playing,
-                Math.round(ms),
-                Math.round(durationMs),
-              );
-            } catch {
-              // ignore
-            }
-          }
-        },
-        setVolume,
-        stepVolume,
-        toggleShuffle: () => setShuffle((s) => !s),
-        cycleRepeat: () => setRepeat((r) => (r === 'OFF' ? 'ALL' : r === 'ALL' ? 'ONE' : 'OFF')),
-        toggleLike: async (track) => {
-          const res = await window.korda.taste.toggleLike(track);
-          setLikedTracks(res.likedTracks);
-          setTasteArtists(res.tasteArtists);
-          void refreshRadar();
-        },
-        isLiked: (id) => likedTracks.some((t) => t.id === id),
-        toggleFollowArtist: async (artist) => {
-          const updated = await window.korda.taste.toggleFollowArtist(artist);
-          setTasteArtists(updated);
-          void refreshRadar();
-        },
-        isArtistFollowed: (artist) =>
-          tasteArtists.some((a) => Boolean(a.followed) && ((artist.id && a.id === artist.id) || a.name.toLowerCase() === artist.name.toLowerCase())),
-        createPlaylist: async (title, tracks) => {
-          setPlaylists(await window.korda.taste.createPlaylist(title, tracks));
-        },
-        addToPlaylist: async (playlistId, track) => {
-          setPlaylists(await window.korda.taste.addToPlaylist(playlistId, track));
-        },
-        renamePlaylist: async (playlistId, title) => {
-          setPlaylists(await window.korda.taste.renamePlaylist(playlistId, title));
-        },
-        removeTrackFromPlaylist: async (playlistId, trackId) => {
-          setPlaylists(await window.korda.taste.removeFromPlaylist(playlistId, trackId));
-        },
-        deletePlaylist: async (playlistId) => {
-          setPlaylists(await window.korda.taste.deletePlaylist(playlistId));
-        },
-        clearRecentSearches: async () => {
-          setRecentSearches(await window.korda.taste.clearSearches());
-        },
-        recordSearch: async (q) => {
-          setRecentSearches(await window.korda.taste.recordSearch(q));
-        },
-        isOffline: (trackId) => offlineTracks.some((o) => o.track.id === trackId),
-        saveOffline: async (track) => {
-          setOfflineSavingId(track.id);
-          try {
-            const res = await window.korda.offline.save(track);
-            setOfflineTracks(res.offlineTracks);
-            return { ok: res.ok, errorMessage: res.errorMessage };
-          } finally {
-            setOfflineSavingId(null);
-          }
-        },
-        removeOffline: async (trackId) => {
-          setOfflineTracks(await window.korda.offline.remove(trackId));
-        },
-        setSleepTimer: (mode) => {
-          studioEngine.setFadeFactor(1);
-          if (mode === 'OFF') {
-            setSleepMode('OFF');
-            setSleepRemainingSec(0);
-          } else if (mode === 'END_OF_TRACK') {
-            setSleepMode('END_OF_TRACK');
-            setSleepRemainingSec(0);
-          } else {
-            setSleepMode('MINUTES');
-            setSleepRemainingSec(Math.max(1, Math.round(mode * 60)));
-          }
-        },
-        exportBackup: () => window.korda.backup.exportFile(),
-        importBackup: async () => {
-          const res = await window.korda.backup.importFile();
-          if (res.ok) {
-            const boot = await window.korda.bootstrap();
-            setSettings(boot.settings);
-            setLikedTracks(boot.likedTracks);
-            setPlaylists(boot.playlists);
-            setTasteArtists(boot.tasteArtists);
-            setRecentSearches(boot.recentSearches);
-            setStats(boot.stats ?? { totalPlays: 0, totalListeningMs: 0, topTracks: [] });
-            studioEngine.applyEq(boot.settings.eq);
-            void refreshRadar();
-          }
-          return res;
-        },
-        addFolder: async () => {
-          const dir = await window.korda.dialogs.pickFolder();
-          if (!dir) return;
-          const res = await window.korda.local.addFolder(dir);
-          setFolders(res.folders);
-          setLocalTracks(res.tracks);
-        },
-        removeFolder: async (dir) => {
-          const res = await window.korda.local.removeFolder(dir);
-          setFolders(res.folders);
-          setLocalTracks(res.tracks);
-        },
-        updateSettings: async (patch) => {
-          const next = await window.korda.settings.update(patch);
-          setSettings(next);
-        },
-        setSkin: async (s) => {
-          const next = await window.korda.settings.update({ skin: s });
-          setSettings(next);
-        },
-        updateEq: async (eq) => {
-          studioEngine.applyEq(eq);
-          const next = await window.korda.settings.update({ eq });
-          setSettings(next);
-        },
-        setWindowMode: async (mode) => {
-          const next = await window.korda.window.setMode(mode);
-          setSettings(next);
-        },
-        togglePin: async () => {
-          const next = await window.korda.window.setAlwaysOnTop(!settings.alwaysOnTop);
-          setSettings(next);
-        },
-      }}
-    >
-      {children}
+    <KordaContext.Provider value={contextValue}>
+      <KordaClockContext.Provider value={clock}>{children}</KordaClockContext.Provider>
     </KordaContext.Provider>
   );
 };
@@ -766,4 +1241,8 @@ export function useKorda(): KordaContextValue {
   const ctx = useContext(KordaContext);
   if (!ctx) throw new Error('useKorda must be used inside KordaProvider');
   return ctx;
+}
+
+export function useKordaClock(): KordaClockValue {
+  return useContext(KordaClockContext);
 }

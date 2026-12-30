@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 import { resolveTrackArtwork } from '../../shared/kordaTypes';
 import { studioEngine } from '../audio/studioEngine';
-import { useKorda } from '../state/kordaContext';
+import { useKorda, useKordaClock } from '../state/kordaContext';
 import { formatMmSs } from './Mp3NowPlaying';
 
 export function computeWaveHeights(bins: number[], phase: number, playing: boolean, count = 24): number[] {
@@ -20,7 +20,8 @@ export function computeWaveHeights(bins: number[], phase: number, playing: boole
 }
 
 export const VinylTurntableScreen: React.FC = () => {
-  const { skin, currentTrack, playing, positionMs, durationMs, togglePlayPause, seekTo } = useKorda();
+  const { skin, currentTrack, playing, togglePlayPause, seekTo } = useKorda();
+  const { positionMs, durationMs } = useKordaClock();
   const [wave, setWave] = useState<number[]>(() => computeWaveHeights([], 0, false, 24));
   const [artFailed, setArtFailed] = useState(false);
   const artUrl = resolveTrackArtwork(currentTrack);

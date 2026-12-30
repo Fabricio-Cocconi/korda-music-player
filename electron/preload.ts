@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('korda', {
     album: (id: string) => ipcRenderer.invoke('korda:catalog-album', id),
     playlist: (id: string) => ipcRenderer.invoke('korda:catalog-playlist', id),
     radio: (videoId: string) => ipcRenderer.invoke('korda:catalog-radio', videoId),
+    sponsorSegments: (videoId: string) => ipcRenderer.invoke('korda:catalog-sponsor', videoId),
     liveStations: () => ipcRenderer.invoke('korda:catalog-live'),
     resolveStream: (track: KordaTrack, opts?: { forceRefresh?: boolean; preferAac?: boolean }) =>
       ipcRenderer.invoke('korda:resolve-stream', track, opts),

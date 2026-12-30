@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Disc3, Heart, ListMusic, ListPlus, Moon, Play, Radio, Trash2, User, X } from 'lucide-react';
+import { Download, Disc3, Heart, ListMusic, ListPlus, Moon, Play, Plus, Radio, Trash2, User, Wand2, X } from 'lucide-react';
 import {
   type KordaAlbum,
   type KordaArtist,
@@ -10,16 +10,17 @@ import {
   type UpdateCheckResult,
 } from '../shared/kordaTypes';
 import { playStartupChord } from './audio/uiSynth';
-import { CassetteVuScreen } from './components/CassetteVuScreen';
 import { CoverCarouselScreen } from './components/CoverCarouselScreen';
 import { DynamicLyricsScreen } from './components/DynamicLyricsScreen';
 import { KordaBootSplash } from './components/KordaBootSplash';
+import { buildHomeActionList, KordaHomeScreen } from './components/KordaHomeScreen';
 import type { WheelAction } from './components/KordaWheel';
 import { MiniBarView } from './components/MiniBarView';
 import { Mp3DeviceShell } from './components/Mp3DeviceShell';
 import { Mp3ListScreen, type Mp3Row } from './components/Mp3ListScreen';
 import { formatMmSs, Mp3NowPlaying, type NowPlayingAction, type NowPlayingMode } from './components/Mp3NowPlaying';
 import { formatListeningDuration, ListeningStatsScreen } from './components/ListeningStatsScreen';
+import { RemixLabScreen } from './components/RemixLabScreen';
 import { StudioEqScreen } from './components/StudioEqScreen';
 import { VinylTurntableScreen } from './components/VinylTurntableScreen';
 import { KordaProvider, useKorda } from './state/kordaContext';
@@ -30,7 +31,7 @@ type ScreenNode =
   | { id: 'PARA_TI'; cursor: number }
   | { id: 'SEARCH'; cursor: number }
   | { id: 'RADAR'; cursor: number }
-  | { id: 'CASSETTE_VU'; cursor: number }
+  | { id: 'REMIX_LAB'; cursor: number }
   | { id: 'VINYL_DECK'; cursor: number }
   | { id: 'QUEUE'; cursor: number }
   | { id: 'COVER_FLOW'; cursor: number }
@@ -56,7 +57,7 @@ function screenTitle(node: ScreenNode): string {
     case 'PARA_TI': return 'Para Ti';
     case 'SEARCH': return 'Buscar Música';
     case 'RADAR': return 'Tu Sintonía';
-    case 'CASSETTE_VU': return 'Estudio Cassette';
+    case 'REMIX_LAB': return 'Remix & Slowed Lab';
     case 'VINYL_DECK': return 'Tocadiscos Vinilo';
     case 'QUEUE': return 'A continuación';
     case 'COVER_FLOW': return 'Carátulas 3D';
@@ -84,6 +85,7 @@ const Mp3Content: React.FC = () => {
     appVersion,
     settings,
     skin,
+    dynamicTintSurface,
     folders,
     localTracks,
     likedTracks,
@@ -100,11 +102,18 @@ const Mp3Content: React.FC = () => {
     queueIndex,
     currentTrack,
     playing,
-    positionMs,
-    durationMs,
-    lyrics,
     lyricsLoading,
     streamError,
+    remix,
+    sponsorNotice,
+    savedQueues,
+    activeQueueId,
+    updateRemix,
+    createNamedQueue,
+    switchNamedQueue,
+    deleteNamedQueue,
+    getClockSnapshot,
+    seekByDelta,
     playTracks,
     playNextInQueue,
     playFromQueueIndex,
@@ -226,20 +235,19 @@ const Mp3Content: React.FC = () => {
   const [npShowVol, setNpShowVol] = useState(false);
   const npVolTimer = useRef<number | null>(null);
 
-  // Cassette wheel state
-  const [casSeeking, setCasSeeking] = useState(false);
-  const [casDir, setCasDir] = useState<'REW' | 'FF' | null>(null);
-  const [casShowVol, setCasShowVol] = useState(false);
-  const [casWheelOffset, setCasWheelOffset] = useState(0);
-  const casScrubTimer = useRef<number | null>(null);
-  const casVolTimer = useRef<number | null>(null);
+  // Remix Lab wheel state (0 = Velocidad, 1 = Reverb, 2 = Lo-Fi)
+  const [remixKnobCursor, setRemixKnobCursor] = useState(0);
+  const [addingQueue, setAddingQueue] = useState(false);
+  const [newQueueName, setNewQueueName] = useState('');
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const top = stack[stack.length - 1];
 
   useEffect(() => {
-    if (ready) playStartupChord(settings.startupSound);
-  }, [ready, settings.startupSound]);
+    if (ready && settings.windowMode === 'MINI') {
+      playStartupChord(settings.startupSound);
+    }
+  }, [ready, settings.startupSound, settings.windowMode]);
 
   useEffect(() => {
     return window.korda.onUpdateAvailable((info) => {
@@ -345,7 +353,7 @@ const Mp3Content: React.FC = () => {
           { key: 'para-ti', label: 'Para Ti', sub: 'Estantes gratis según tus gustos', chevron: true, onSelect: () => push({ id: 'PARA_TI', cursor: 0 }) },
           { key: 'search', label: 'Buscar Música', sub: 'Artistas, temas y álbumes sin login', chevron: true, onSelect: () => push({ id: 'SEARCH', cursor: 0 }) },
           { key: 'radar', label: 'Tu Sintonía (Radar)', sub: `${tasteArtists.length} artistas guardados`, chevron: true, onSelect: () => push({ id: 'RADAR', cursor: 0 }) },
-          { key: 'cassette', label: 'Estudio Cassette & VU', sub: 'Carretes analógicos y vúmetros (T)', chevron: true, onSelect: () => push({ id: 'CASSETTE_VU', cursor: 0 }) },
+          { key: 'remix', label: 'Remix & Slowed Lab', sub: 'Velocidad, Pitch, Reverb & A–B (R)', chevron: true, onSelect: () => push({ id: 'REMIX_LAB', cursor: 0 }) },
           { key: 'vinyl', label: 'Tocadiscos Vinilo', sub: 'Disco giratorio y brazo animado', chevron: true, onSelect: () => push({ id: 'VINYL_DECK', cursor: 0 }) },
           ...(queue.length > 0
             ? [{
@@ -424,6 +432,7 @@ const Mp3Content: React.FC = () => {
           shelf.tracks.forEach((tr, idx) => {
             rows.push({
               key: `rt:${shelf.id}:${tr.id}`,
+              trackId: tr.id,
               label: tr.title,
               sub: `${tr.artistDisplay} · ${shelf.title}`,
               artworkUrl: tr.artworkUrl,
@@ -446,6 +455,7 @@ const Mp3Content: React.FC = () => {
           searchResults.tracks.slice(0, searchFilter === 'TRACKS' ? 24 : 12).forEach((t, idx) => {
             rows.push({
               key: `st:${t.id}`,
+              trackId: t.id,
               label: t.title,
               sub: `Tema · ${t.artistDisplay}`,
               artworkUrl: t.artworkUrl,
@@ -517,6 +527,7 @@ const Mp3Content: React.FC = () => {
       case 'LIKED': {
         return likedTracks.map((t, idx) => ({
           key: t.id,
+          trackId: t.id,
           label: t.title,
           sub: `${isOffline(t.id) ? 'Offline · ' : ''}${t.artistDisplay}`,
           artworkUrl: t.artworkUrl,
@@ -546,6 +557,7 @@ const Mp3Content: React.FC = () => {
         return [
           ...pl.tracks.map((t, idx) => ({
             key: `${pl.id}:${t.id}`,
+            trackId: t.id,
             label: t.title,
             sub: `${isOffline(t.id) ? 'Offline · ' : ''}${t.artistDisplay}`,
             artworkUrl: t.artworkUrl,
@@ -574,6 +586,7 @@ const Mp3Content: React.FC = () => {
         const offlineList = offlineTracks.map((o) => o.track);
         return offlineTracks.map((entry, idx) => ({
           key: `off:${entry.track.id}`,
+          trackId: entry.track.id,
           label: entry.track.title,
           sub: entry.track.artistDisplay,
           artworkUrl: entry.track.artworkUrl,
@@ -636,6 +649,7 @@ const Mp3Content: React.FC = () => {
           })),
           ...localTracks.map((t, idx) => ({
             key: t.id,
+            trackId: t.id,
             label: t.title,
             sub: t.artistDisplay,
             artworkUrl: t.artworkUrl,
@@ -660,6 +674,7 @@ const Mp3Content: React.FC = () => {
           },
           ...artistDetail.topTracks.map((t, idx) => ({
             key: `at:${t.id}`,
+            trackId: t.id,
             label: t.title,
             sub: artistDetail.artist.name,
             artworkUrl: t.artworkUrl,
@@ -684,6 +699,7 @@ const Mp3Content: React.FC = () => {
         if (!albumDetail) return [];
         return albumDetail.tracks.map((t, idx) => ({
           key: `abt:${t.id}`,
+          trackId: t.id,
           label: `${idx + 1}. ${t.title}`,
           sub: t.artistDisplay || albumDetail.album.artistDisplay,
           artworkUrl: t.artworkUrl ?? albumDetail.album.artworkUrl,
@@ -735,6 +751,20 @@ const Mp3Content: React.FC = () => {
             sub: settings.customWallpaper ? 'Cambiar imagen personalizada' : 'Usar una imagen de tu galería o PC',
             chevron: true,
             onSelect: () => wallpaperInputRef.current?.click(),
+          },
+          {
+            key: 'sponsor-block',
+            label: 'SponsorBlock (YouTube)',
+            sub: 'Salta intros, outros y tramos no musicales',
+            trailing: settings.sponsorBlock !== false ? 'ON' : 'OFF',
+            onSelect: () => void updateSettings({ sponsorBlock: settings.sponsorBlock === false }),
+          },
+          {
+            key: 'dynamic-accent',
+            label: 'Color dinámico de carátula',
+            sub: 'Tiñe los acentos según la canción actual',
+            trailing: settings.dynamicAccent !== false ? 'ON' : 'OFF',
+            onSelect: () => void updateSettings({ dynamicAccent: settings.dynamicAccent === false }),
           },
           {
             key: 'shimmer',
@@ -857,14 +887,47 @@ const Mp3Content: React.FC = () => {
     }
   };
 
-  const rows = buildRows();
+  const homeActions = {
+    openNowPlaying: () => push({ id: 'NOW_PLAYING', cursor: 0 }),
+    openParaTi: () => push({ id: 'PARA_TI', cursor: 0 }),
+    openSearch: () => push({ id: 'SEARCH', cursor: 0 }),
+    openRadar: () => push({ id: 'RADAR', cursor: 0 }),
+    openLiked: () => push({ id: 'LIKED', cursor: 0 }),
+    openPlaylists: () => push({ id: 'PLAYLISTS', cursor: 0 }),
+    openOffline: () => push({ id: 'OFFLINE', cursor: 0 }),
+    openRemixLab: () => push({ id: 'REMIX_LAB', cursor: 0 }),
+    openVinyl: () => push({ id: 'VINYL_DECK', cursor: 0 }),
+    openCovers: () => push({ id: 'COVER_FLOW', cursor: 0 }),
+    openEq: () => push({ id: 'EQ', cursor: 0 }),
+    openQueue: () => push({ id: 'QUEUE', cursor: queueIndex }),
+    openRadio: () => {
+      push({ id: 'LIVE_RADIO', cursor: 0 });
+      if (liveStations.length === 0) void window.korda.catalog.liveStations().then(setLiveStations);
+    },
+    openStats: () => push({ id: 'STATS', cursor: 0 }),
+    openLocal: () => push({ id: 'LOCAL', cursor: 0 }),
+    openSleep: () => push({ id: 'SLEEP_TIMER', cursor: 0 }),
+    openFinishes: () => push({ id: 'FINISHES', cursor: 0 }),
+    openAbout: () => push({ id: 'ABOUT', cursor: 0 }),
+  };
+
+  const homeActionItems = buildHomeActionList(queue.length > 0, homeActions, Boolean(currentTrack));
+
+  const sleepLabelText =
+    sleepMode === 'END_OF_TRACK'
+      ? 'Se pausará al terminar el tema'
+      : sleepMode === 'MINUTES'
+        ? `Apagado en ${Math.floor(sleepRemainingSec / 60)}:${String(sleepRemainingSec % 60).padStart(2, '0')}`
+        : null;
+
+  const rows = top.id === 'HOME' ? [] : buildRows();
 
   const triggerNowPlayingAction = (act: NowPlayingAction) => {
     switch (act) {
       case 'SHUFFLE': toggleShuffle(); break;
       case 'REPEAT': cycleRepeat(); break;
       case 'LIKE': if (currentTrack) void toggleLike(currentTrack); break;
-      case 'CASSETTE': push({ id: 'CASSETTE_VU', cursor: 0 }); break;
+      case 'REMIX': push({ id: 'REMIX_LAB', cursor: 0 }); break;
       case 'LYRICS': push({ id: 'LYRICS', cursor: 0 }); break;
       case 'EQ': push({ id: 'EQ', cursor: 0 }); break;
       case 'MORE':
@@ -913,10 +976,6 @@ const Mp3Content: React.FC = () => {
           return;
         }
         if (act.button === 'MENU') {
-          if (top.id === 'CASSETTE_VU' && casSeeking) {
-            setCasSeeking(false);
-            return;
-          }
           if (top.id === 'NOW_PLAYING' && npMode !== 'VOL') {
             setNpMode('VOL');
             return;
@@ -925,9 +984,8 @@ const Mp3Content: React.FC = () => {
           return;
         }
         if (act.button === 'CENTER') {
-          if (top.id === 'CASSETTE_VU') {
-            setCasShowVol(false);
-            setCasSeeking((s) => !s);
+          if (top.id === 'REMIX_LAB') {
+            setRemixKnobCursor((k) => (k + 1) % 3);
             return;
           }
           if (top.id === 'NOW_PLAYING') {
@@ -935,7 +993,7 @@ const Mp3Content: React.FC = () => {
             else if (npMode === 'SCRUB') setNpMode('ACTIONS');
             else {
               const actions: NowPlayingAction[] = [
-                'SHUFFLE', 'REPEAT', 'LIKE', 'CASSETTE', 'LYRICS', 'EQ', 'MORE',
+                'SHUFFLE', 'REPEAT', 'LIKE', 'REMIX', 'LYRICS', 'EQ', 'MORE',
               ];
               triggerNowPlayingAction(actions[npActionIdx]);
             }
@@ -957,6 +1015,11 @@ const Mp3Content: React.FC = () => {
             setEqBandCursor((b) => (b + 1) % 5);
             return;
           }
+          if (top.id === 'HOME') {
+            const sel = homeActionItems[Math.max(0, Math.min(homeActionItems.length - 1, top.cursor))];
+            sel?.onSelect();
+            return;
+          }
           const sel = rows[Math.max(0, Math.min(rows.length - 1, top.cursor))];
           sel?.onSelect();
           return;
@@ -964,20 +1027,17 @@ const Mp3Content: React.FC = () => {
       }
 
       if (act.type === 'ROTATE') {
-        if (top.id === 'CASSETTE_VU') {
-          if (casSeeking && durationMs > 0) {
-            const stepMs = Math.max(800, durationMs / 160);
-            const mult = act.velocity > 18 ? 2.5 : 1;
-            seekTo(Math.max(0, Math.min(durationMs, positionMs + act.detents * stepMs * mult)));
-            setCasWheelOffset((o) => (o + act.detents * 34) % 360);
-            setCasDir(act.detents > 0 ? 'FF' : 'REW');
-            if (casScrubTimer.current) window.clearTimeout(casScrubTimer.current);
-            casScrubTimer.current = window.setTimeout(() => setCasDir(null), 650);
+        const clk = getClockSnapshot();
+        if (top.id === 'REMIX_LAB') {
+          if (remixKnobCursor === 0) {
+            const nextSpeed = Math.max(0.5, Math.min(1.75, Math.round((remix.speed + act.detents * 0.02) * 100) / 100));
+            updateRemix({ preset: 'Custom', speed: nextSpeed });
+          } else if (remixKnobCursor === 1) {
+            const nextRev = Math.max(0, Math.min(100, Math.round(remix.reverb + act.detents * 4)));
+            updateRemix({ preset: 'Custom', reverb: nextRev });
           } else {
-            stepVolume(act.detents);
-            setCasShowVol(true);
-            if (casVolTimer.current) window.clearTimeout(casVolTimer.current);
-            casVolTimer.current = window.setTimeout(() => setCasShowVol(false), 1800);
+            const nextLofi = Math.max(0, Math.min(100, Math.round(remix.lofi + act.detents * 4)));
+            updateRemix({ preset: 'Custom', lofi: nextLofi });
           }
           return;
         }
@@ -988,9 +1048,9 @@ const Mp3Content: React.FC = () => {
             setNpShowVol(true);
             if (npVolTimer.current) window.clearTimeout(npVolTimer.current);
             npVolTimer.current = window.setTimeout(() => setNpShowVol(false), 1700);
-          } else if (npMode === 'SCRUB' && durationMs > 0) {
-            const stepMs = Math.max(800, durationMs / 160);
-            seekTo(Math.max(0, Math.min(durationMs, positionMs + act.detents * stepMs)));
+          } else if (npMode === 'SCRUB' && clk.durationMs > 0) {
+            const stepMs = Math.max(800, clk.durationMs / 160);
+            seekByDelta(act.detents * stepMs);
           } else if (npMode === 'ACTIONS') {
             setNpActionIdx((i) => Math.max(0, Math.min(6, i + Math.sign(act.detents))));
           }
@@ -1016,6 +1076,12 @@ const Mp3Content: React.FC = () => {
           return;
         }
 
+        if (top.id === 'HOME') {
+          const next = Math.max(0, Math.min(Math.max(0, homeActionItems.length - 1), top.cursor + Math.sign(act.detents)));
+          setCursor(next);
+          return;
+        }
+
         if (rows.length > 0) {
           const next = Math.max(0, Math.min(rows.length - 1, top.cursor + Math.sign(act.detents)));
           setCursor(next);
@@ -1023,26 +1089,28 @@ const Mp3Content: React.FC = () => {
       }
     },
     [
-      casSeeking,
       coverPool,
-      durationMs,
       eqBandCursor,
+      getClockSnapshot,
+      homeActionItems,
       nextTrack,
       npActionIdx,
       npMode,
       playTracks,
       pop,
-      positionMs,
       previousTrack,
       push,
+      remix,
+      remixKnobCursor,
       rows,
-      seekTo,
+      seekByDelta,
       setCursor,
       settings.eq,
       stepVolume,
       togglePlayPause,
       top,
       updateEq,
+      updateRemix,
     ],
   );
 
@@ -1079,10 +1147,10 @@ const Mp3Content: React.FC = () => {
       else if (e.key === ' ') { e.preventDefault(); togglePlayPause(); }
       else if (e.key === '[') { e.preventDefault(); void previousTrack(); }
       else if (e.key === ']') { e.preventDefault(); void nextTrack(); }
-      else if (e.key.toLowerCase() === 't') {
+      else if (e.key.toLowerCase() === 'r' || e.key.toLowerCase() === 't') {
         e.preventDefault();
-        if (top.id === 'CASSETTE_VU') pop();
-        else push({ id: 'CASSETTE_VU', cursor: 0 });
+        if (top.id === 'REMIX_LAB') pop();
+        else push({ id: 'REMIX_LAB', cursor: 0 });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1091,8 +1159,15 @@ const Mp3Content: React.FC = () => {
 
   if (!ready) {
     return (
-      <div style={{ width: '100vw', height: '100vh', background: '#050811', color: '#88a7c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        Iniciando KORDA MP3...
+      <div style={{ width: '100vw', height: '100vh', background: '#040712' }}>
+        {!bootDone && (
+          <KordaBootSplash
+            skin={skin}
+            ready={false}
+            startupSound={settings.startupSound}
+            onComplete={() => setBootDone(true)}
+          />
+        )}
       </div>
     );
   }
@@ -1101,26 +1176,46 @@ const Mp3Content: React.FC = () => {
     return <MiniBarView />;
   }
 
+  const activeNav: 'HOME' | 'SEARCH' | 'LIBRARY' | 'OTHER' =
+    top.id === 'HOME'
+      ? 'HOME'
+      : top.id === 'SEARCH'
+        ? 'SEARCH'
+        : top.id === 'LIKED' || top.id === 'PLAYLISTS' || top.id === 'PLAYLIST_DETAIL' || top.id === 'OFFLINE' || top.id === 'LOCAL'
+          ? 'LIBRARY'
+          : 'OTHER';
+
   return (
-    <Mp3DeviceShell
-      title={screenTitle(top)}
-      canBack={stack.length > 1}
-      onBack={() => handleWheelAction({ type: 'PRESS', button: 'MENU' })}
-      onWheelAction={handleWheelAction}
-      onOpenCassette={() => (top.id === 'CASSETTE_VU' ? pop() : push({ id: 'CASSETTE_VU', cursor: 0 }))}
-      onOpenRadar={() => push({ id: 'RADAR', cursor: 0 })}
-      onOpenNowPlaying={() => push({ id: 'NOW_PLAYING', cursor: 0 })}
-      showMiniDock={
-        top.id !== 'NOW_PLAYING' &&
-        top.id !== 'CASSETTE_VU' &&
-        top.id !== 'VINYL_DECK' &&
-        top.id !== 'LYRICS'
-      }
-      standby={standby}
-      standbyAnim={standbyAnim}
-      onTogglePower={handleTogglePower}
-      bootSplash={!bootDone ? <KordaBootSplash skin={skin} onComplete={() => setBootDone(true)} /> : null}
-    >
+    <>
+      <Mp3DeviceShell
+        title={screenTitle(top)}
+        activeNav={activeNav}
+        canBack={stack.length > 1}
+        onBack={() => handleWheelAction({ type: 'PRESS', button: 'MENU' })}
+        onWheelAction={handleWheelAction}
+        onOpenRemixLab={() => (top.id === 'REMIX_LAB' ? pop() : push({ id: 'REMIX_LAB', cursor: 0 }))}
+        onOpenRadar={() => push({ id: 'RADAR', cursor: 0 })}
+        onOpenNowPlaying={() => push({ id: 'NOW_PLAYING', cursor: 0 })}
+        onNavigateHome={() => {
+          setNavDir('back');
+          setStack([{ id: 'HOME', cursor: 0 }]);
+        }}
+        onNavigateSearch={() => {
+          push({ id: 'SEARCH', cursor: 0 });
+          setTimeout(() => searchInputRef.current?.focus(), 60);
+        }}
+        onNavigateLibrary={() => push({ id: 'PLAYLISTS', cursor: 0 })}
+        showMiniDock={
+          top.id !== 'NOW_PLAYING' &&
+          top.id !== 'REMIX_LAB' &&
+          top.id !== 'VINYL_DECK' &&
+          top.id !== 'LYRICS'
+        }
+        standby={standby}
+        standbyAnim={standbyAnim}
+        onTogglePower={handleTogglePower}
+        bootTransitioning={!bootDone && !standby}
+      >
       <input
         ref={wallpaperInputRef}
         type="file"
@@ -1151,7 +1246,7 @@ const Mp3Content: React.FC = () => {
         </div>
       )}
 
-      {npToast && (
+      {(npToast || sponsorNotice) && (
         <div
           style={{
             position: 'absolute',
@@ -1170,7 +1265,7 @@ const Mp3Content: React.FC = () => {
             pointerEvents: 'none',
           }}
         >
-          {npToast}
+          {npToast || sponsorNotice}
         </div>
       )}
 
@@ -1179,25 +1274,153 @@ const Mp3Content: React.FC = () => {
         className={navDir === 'back' ? 'korda-view-back' : 'korda-view-forward'}
         style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}
       >
-        {top.id === 'NOW_PLAYING' ? (
+        {top.id === 'HOME' ? (
+          <KordaHomeScreen
+            skin={skin}
+            dynamicTintSurface={dynamicTintSurface}
+            cursor={top.cursor}
+            onCursorChange={setCursor}
+            currentTrack={currentTrack}
+            playing={playing}
+            onTogglePlayPause={togglePlayPause}
+            coverPool={coverPool}
+            likedCount={likedTracks.length}
+            playlistCount={playlists.length}
+            offlineCount={offlineTracks.length}
+            tasteCount={tasteArtists.length}
+            queueCount={queue.length}
+            localCount={localTracks.length}
+            eqLabel={settings.eq.enabled ? settings.eq.preset : 'Bypass'}
+            remixLabel={remix.preset !== 'Normal' ? remix.preset : 'Slowed, Pitch & A–B'}
+            sleepLabel={sleepLabelText}
+            isAndroid={isAndroid}
+            statsSub={`${stats.totalPlays} reprod. · ${formatListeningDuration(stats.totalListeningMs)}`}
+            appVersion={appVersion}
+            skinLabel={skin.label}
+            actions={homeActions}
+          />
+        ) : top.id === 'NOW_PLAYING' ? (
           <Mp3NowPlaying
             wheelMode={npMode}
             actionCursor={npActionIdx}
             showVolume={npShowVol}
             onTriggerAction={triggerNowPlayingAction}
+            onSwipeBack={pop}
           />
-        ) : top.id === 'CASSETTE_VU' ? (
-          <CassetteVuScreen
-            seeking={casSeeking}
-            scrubDir={casDir}
-            showVolume={casShowVol}
-            scrubWheelOffset={casWheelOffset}
+        ) : top.id === 'REMIX_LAB' ? (
+          <RemixLabScreen
+            activeKnob={remixKnobCursor}
+            onSelectKnob={setRemixKnobCursor}
             onClose={pop}
           />
         ) : top.id === 'VINYL_DECK' ? (
           <VinylTurntableScreen />
         ) : top.id === 'QUEUE' ? (
-          <div className="studio-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 12px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div className="studio-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {/* Multi-Queue Persistent Switcher */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, paddingBottom: 6, borderBottom: '1px solid rgba(255,255,255,0.08)', flexShrink: 0 }}>
+              {savedQueues.map((sq) => {
+                const active = sq.id === activeQueueId;
+                return (
+                  <div
+                    key={sq.id}
+                    onClick={() => switchNamedQueue(sq.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 9px',
+                      borderRadius: 999,
+                      border: `1px solid ${active ? skin.accent : 'rgba(255,255,255,0.14)'}`,
+                      background: active ? `${skin.accent}24` : 'rgba(255,255,255,0.04)',
+                      color: active ? skin.accent : skin.screenMuted,
+                      fontSize: 10.5,
+                      fontWeight: active ? 800 : 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>{sq.name}</span>
+                    <span style={{ fontFamily: "'JetBrainsMono', monospace", fontSize: 9, opacity: 0.72 }}>{sq.tracks.length}</span>
+                    {sq.id !== 'default' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteNamedQueue(sq.id);
+                          showToast(`Cola "${sq.name}" eliminada`);
+                        }}
+                        style={{ background: 'transparent', border: 'none', color: 'inherit', padding: 0, display: 'flex', cursor: 'pointer', opacity: 0.75 }}
+                        aria-label={`Eliminar cola ${sq.name}`}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {addingQueue ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (newQueueName.trim()) {
+                      createNamedQueue(newQueueName.trim());
+                      showToast(`Cola "${newQueueName.trim()}" creada`);
+                      setNewQueueName('');
+                    }
+                    setAddingQueue(false);
+                  }}
+                  style={{ display: 'inline-flex', gap: 4 }}
+                >
+                  <input
+                    type="text"
+                    value={newQueueName}
+                    onChange={(e) => setNewQueueName(e.target.value)}
+                    placeholder="Ej. Gym..."
+                    autoFocus
+                    onBlur={() => {
+                      if (!newQueueName.trim()) setAddingQueue(false);
+                    }}
+                    style={{
+                      width: 96,
+                      padding: '3px 8px',
+                      borderRadius: 999,
+                      border: `1px solid ${skin.accent}66`,
+                      background: skin.screenPanel,
+                      color: skin.screenInk,
+                      fontSize: 10.5,
+                      outline: 'none',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{ padding: '3px 8px', borderRadius: 999, border: 'none', background: skin.accent, color: skin.onAccent, fontSize: 10, fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    OK
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingQueue(true)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '4px 8px',
+                    borderRadius: 999,
+                    border: '1px dashed rgba(255,255,255,0.22)',
+                    background: 'transparent',
+                    color: skin.screenMuted,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Plus size={11} /> Nueva cola
+                </button>
+              )}
+            </div>
+
             {queue.length === 0 ? (
               <div style={{ margin: 'auto', color: skin.screenMuted, fontSize: 13 }}>No hay canciones en cola</div>
             ) : (
@@ -1318,6 +1541,8 @@ const Mp3Content: React.FC = () => {
             cursor={top.cursor}
             onCursorChange={setCursor}
             skin={skin}
+            activeTrackId={currentTrack?.id}
+            isPlaying={playing}
             emptyText={
               top.id === 'SEARCH'
                 ? searchLoading
@@ -1729,7 +1954,7 @@ const Mp3Content: React.FC = () => {
                       { label: 'Letras sincronizadas', icon: <ListMusic size={14} />, onClick: () => push({ id: 'LYRICS', cursor: 0 }) },
                       { label: `A continuación (${queue.length})`, icon: <ListMusic size={14} />, onClick: () => push({ id: 'QUEUE', cursor: queueIndex }) },
                       { label: 'Tocadiscos Vinilo', icon: <Disc3 size={14} />, onClick: () => push({ id: 'VINYL_DECK', cursor: 0 }) },
-                      { label: 'Estudio Cassette & VU', icon: <Disc3 size={14} />, onClick: () => push({ id: 'CASSETTE_VU', cursor: 0 }) },
+                      { label: 'Remix & Slowed Lab', icon: <Wand2 size={14} />, onClick: () => push({ id: 'REMIX_LAB', cursor: 0 }) },
                       { label: 'Temporizador de apagado', icon: <Moon size={14} />, onClick: () => push({ id: 'SLEEP_TIMER', cursor: 0 }) },
                     ]
                   : []),
@@ -1776,7 +2001,16 @@ const Mp3Content: React.FC = () => {
         </div>
         );
       })()}
-    </Mp3DeviceShell>
+      </Mp3DeviceShell>
+      {!bootDone && !standby && (
+        <KordaBootSplash
+          skin={skin}
+          ready={ready}
+          startupSound={settings.startupSound}
+          onComplete={() => setBootDone(true)}
+        />
+      )}
+    </>
   );
 };
 

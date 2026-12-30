@@ -1,5 +1,33 @@
 import Hls from 'hls.js';
-import type { KordaEqConfig } from '../../shared/kordaTypes';
+import { DEFAULT_KORDA_REMIX, type KordaEqConfig, type KordaRemixConfig } from '../../shared/kordaTypes';
+
+export interface RemixDspParams {
+  playbackRate: number;
+  preservePitch: boolean;
+  lofiCutoffHz: number;
+  lofiQ: number;
+  remixWet: number;
+  remixDry: number;
+}
+
+export function computeRemixDspParams(remix: KordaRemixConfig): RemixDspParams {
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  const playbackRate = Math.round(clamp(remix.speed, 0.5, 1.75) * 10000) / 10000;
+  const lofiNorm = clamp(remix.lofi, 0, 100) / 100;
+  const lofiCutoffHz = Math.round(20000 * Math.pow(1350 / 20000, lofiNorm));
+  const lofiQ = Math.round((0.7 + lofiNorm * 1.1) * 1000) / 1000;
+  const revNorm = clamp(remix.reverb, 0, 100) / 100;
+  const remixWet = Math.round(revNorm * 0.62 * 1000) / 1000;
+  const remixDry = Math.round((1 - revNorm * 0.28) * 1000) / 1000;
+  return {
+    playbackRate,
+    preservePitch: Boolean(remix.preservePitch),
+    lofiCutoffHz,
+    lofiQ,
+    remixWet,
+    remixDry,
+  };
+}
 
 export interface MeterFrame {
   left: number;
@@ -55,9 +83,12 @@ export class KordaStudioEngine {
   private filters: BiquadFilterNode[] = [];
   private clarityMidFilter: BiquadFilterNode | null = null;
   private clarityAirFilter: BiquadFilterNode | null = null;
+  private lofiFilter: BiquadFilterNode | null = null;
   private sideLGain: GainNode | null = null;
   private sideRGain: GainNode | null = null;
   private makeupGainNode: GainNode | null = null;
+  private currentEq: KordaEqConfig | null = null;
+  private currentRemix: KordaRemixConfig = { ...DEFAULT_KORDA_REMIX };
   private splitter: ChannelSplitterNode | null = null;
   private analyserMain: AnalyserNode | null = null;
   private analyserL: AnalyserNode | null = null;
@@ -185,6 +216,7 @@ export class KordaStudioEngine {
       audio.src = url;
       audio.load();
     }
+    this.applyPlaybackRateToElement(audio);
     try {
       await audio.play();
       this.lastMediaError = '';
@@ -253,6 +285,12 @@ export class KordaStudioEngine {
     clarityAirFilter.frequency.value = 11000;
     this.clarityAirFilter = clarityAirFilter;
 
+    const lofiFilter = ctx.createBiquadFilter();
+    lofiFilter.type = 'lowpass';
+    lofiFilter.frequency.value = 20000;
+    lofiFilter.Q.value = 0.7;
+    this.lofiFilter = lofiFilter;
+
     eqInput.connect(subBassFilter);
     subBassFilter.connect(filters[0]);
     for (let i = 1; i < filters.length; i++) {
@@ -260,6 +298,7 @@ export class KordaStudioEngine {
     }
     filters[filters.length - 1].connect(clarityMidFilter);
     clarityMidFilter.connect(clarityAirFilter);
+    clarityAirFilter.connect(lofiFilter);
 
     // Mid-Side Stereo Widener: M = (L+R)*0.5, S = (L-R)*0.5*g -> L' = M+S, R' = M-S
     const msSplitter = ctx.createChannelSplitter(2);
@@ -274,7 +313,7 @@ export class KordaStudioEngine {
     sideInvert.gain.value = -1;
     const msMerger = ctx.createChannelMerger(2);
 
-    clarityAirFilter.connect(msSplitter);
+    lofiFilter.connect(msSplitter);
     msSplitter.connect(midGain, 0);
     msSplitter.connect(midGain, 1);
     msSplitter.connect(sideLGain, 0);
@@ -390,6 +429,73 @@ export class KordaStudioEngine {
 
     this.decks = [makeDeck(0), makeDeck(1)];
     this.applyEq(eq);
+    this.applyRemix(this.currentRemix);
+  }
+
+  private applyPlaybackRateToElement(audio: HTMLAudioElement | null): void {
+    if (!audio) return;
+    const p = computeRemixDspParams(this.currentRemix);
+    try {
+      audio.defaultPlaybackRate = p.playbackRate;
+      audio.playbackRate = p.playbackRate;
+      const el = audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean; mozPreservesPitch?: boolean };
+      el.preservesPitch = p.preservePitch;
+      el.webkitPreservesPitch = p.preservePitch;
+      el.mozPreservesPitch = p.preservePitch;
+    } catch {
+      // ignore unsupported rate properties
+    }
+  }
+
+  private syncSpatialAndReverb(): void {
+    if (!this.ctx || !this.dryGain || !this.wetGain || !this.panner) return;
+    const now = this.ctx.currentTime;
+    const remixParams = computeRemixDspParams(this.currentRemix);
+    const spatial = this.currentEq?.spatial ?? 'OFF';
+
+    if (this.orbitTimer !== null) {
+      window.clearInterval(this.orbitTimer);
+      this.orbitTimer = null;
+    }
+    this.panner.pan.setTargetAtTime(0, now, 0.02);
+
+    let spatialDry = 1;
+    let spatialWet = 0;
+    if (spatial === 'STUDIO') {
+      spatialDry = 0.92;
+      spatialWet = 0.14;
+    } else if (spatial === 'HALL') {
+      spatialDry = 0.82;
+      spatialWet = 0.32;
+    } else if (spatial === 'ORBIT_8D') {
+      spatialDry = 0.88;
+      spatialWet = 0.22;
+      this.orbitTimer = window.setInterval(() => {
+        this.orbitPhase += 0.055;
+        if (this.panner) this.panner.pan.value = Math.sin(this.orbitPhase) * 0.72;
+      }, 60);
+    }
+
+    const dry = Math.min(spatialDry, remixParams.remixDry);
+    const wet = Math.max(spatialWet, remixParams.remixWet);
+    this.dryGain.gain.setTargetAtTime(dry, now, 0.02);
+    this.wetGain.gain.setTargetAtTime(wet, now, 0.02);
+  }
+
+  applyRemix(remix: KordaRemixConfig): void {
+    this.currentRemix = { ...remix };
+    const p = computeRemixDspParams(this.currentRemix);
+    if (this.decks) {
+      this.applyPlaybackRateToElement(this.decks[0].audio);
+      this.applyPlaybackRateToElement(this.decks[1].audio);
+    }
+    this.applyPlaybackRateToElement(this.directAudio);
+    if (this.ctx && this.lofiFilter) {
+      const now = this.ctx.currentTime;
+      this.lofiFilter.frequency.setTargetAtTime(p.lofiCutoffHz, now, 0.025);
+      this.lofiFilter.Q.setTargetAtTime(p.lofiQ, now, 0.025);
+    }
+    this.syncSpatialAndReverb();
   }
 
   private buildHallImpulse(ctx: AudioContext): AudioBuffer {
@@ -405,6 +511,7 @@ export class KordaStudioEngine {
   }
 
   applyEq(eq: KordaEqConfig): void {
+    this.currentEq = eq;
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const feel = computeSensoryDspParams(eq);
@@ -420,30 +527,7 @@ export class KordaStudioEngine {
     this.sideLGain?.gain.setTargetAtTime(0.5 * feel.sideGain, now, 0.02);
     this.sideRGain?.gain.setTargetAtTime(-0.5 * feel.sideGain, now, 0.02);
     this.makeupGainNode?.gain.setTargetAtTime(feel.makeupGain, now, 0.02);
-    if (this.dryGain && this.wetGain && this.panner) {
-      if (this.orbitTimer !== null) {
-        window.clearInterval(this.orbitTimer);
-        this.orbitTimer = null;
-      }
-      this.panner.pan.setTargetAtTime(0, now, 0.02);
-      if (eq.spatial === 'STUDIO') {
-        this.dryGain.gain.setTargetAtTime(0.92, now, 0.02);
-        this.wetGain.gain.setTargetAtTime(0.14, now, 0.02);
-      } else if (eq.spatial === 'HALL') {
-        this.dryGain.gain.setTargetAtTime(0.82, now, 0.02);
-        this.wetGain.gain.setTargetAtTime(0.32, now, 0.02);
-      } else if (eq.spatial === 'ORBIT_8D') {
-        this.dryGain.gain.setTargetAtTime(0.88, now, 0.02);
-        this.wetGain.gain.setTargetAtTime(0.22, now, 0.02);
-        this.orbitTimer = window.setInterval(() => {
-          this.orbitPhase += 0.055;
-          if (this.panner) this.panner.pan.value = Math.sin(this.orbitPhase) * 0.72;
-        }, 60);
-      } else {
-        this.dryGain.gain.setTargetAtTime(1, now, 0.02);
-        this.wetGain.gain.setTargetAtTime(0, now, 0.02);
-      }
-    }
+    this.syncSpatialAndReverb();
   }
 
   setVolume(level: number): void {
@@ -529,6 +613,7 @@ export class KordaStudioEngine {
         next.audio.src = url;
         next.audio.load();
       }
+      this.applyPlaybackRateToElement(next.audio);
 
       try {
         await next.audio.play();

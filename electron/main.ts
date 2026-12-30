@@ -6,6 +6,7 @@ import type { KordaSettings, KordaTrack, KordaWindowMode, StreamResolution } fro
 import { AudioProxyServer } from './audioProxy.ts';
 import { CipherSolver } from './catalog/cipherSolver.ts';
 import { MusicCatalogClient } from './catalog/musicCatalog.ts';
+import { fetchSponsorSegments } from './catalog/sponsorBlock.ts';
 import { resolveTrackStreamWithFallback, StreamResolver } from './catalog/streamResolver.ts';
 import { fetchSyncedLyrics } from './lyricsClient.ts';
 import { KordaStore } from './storage/kordaStore.ts';
@@ -60,12 +61,13 @@ function createWindow(): void {
   const mode = settings.windowMode;
 
   mainWindow = new BrowserWindow({
-    width: mode === 'MINI' ? 420 : mode === 'SPLIT' ? 1020 : 460,
-    height: mode === 'MINI' ? 132 : mode === 'SPLIT' ? 680 : 870,
-    minWidth: mode === 'MINI' ? 360 : mode === 'SPLIT' ? 840 : 400,
+    width: mode === 'MINI' ? 420 : mode === 'SPLIT' ? 1080 : 460,
+    height: mode === 'MINI' ? 132 : mode === 'SPLIT' ? 690 : 870,
+    minWidth: mode === 'MINI' ? 360 : mode === 'SPLIT' ? 860 : 400,
     minHeight: mode === 'MINI' ? 120 : mode === 'SPLIT' ? 560 : 720,
     frame: false,
-    backgroundColor: '#050811',
+    show: isSmoke ? true : false,
+    backgroundColor: '#040712',
     alwaysOnTop: mode === 'MINI' ? true : settings.alwaysOnTop,
     title: 'KORDA MP3',
     icon: loadAppIcon(),
@@ -76,6 +78,18 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  if (!isSmoke) {
+    let shown = false;
+    const showOnce = () => {
+      if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+      shown = true;
+      mainWindow.show();
+      mainWindow.focus();
+    };
+    mainWindow.once('ready-to-show', showOnce);
+    setTimeout(showOnce, 1500);
+  }
 
   mainWindow.on('close', (e) => {
     if (!isQuitting && !isSmoke && tray) {
@@ -114,7 +128,7 @@ function createWindow(): void {
                 localTracks: boot.localTracks.length,
                 likedTracks: boot.likedTracks.length,
                 tasteArtists: boot.tasteArtists.length,
-                hasMp3Menu: text.includes('KORDA') && text.includes('Para Ti') && text.includes('Estudio Cassette'),
+                hasMp3Menu: text.includes('KORDA') && text.includes('Para Ti') && text.includes('Remix Lab'),
               };
             })()
           `);
@@ -189,8 +203,8 @@ function registerIpc(): void {
         mainWindow.setSize(420, 132, true);
         mainWindow.setAlwaysOnTop(true);
       } else if (mode === 'SPLIT') {
-        mainWindow.setMinimumSize(840, 560);
-        mainWindow.setSize(1020, 680, true);
+        mainWindow.setMinimumSize(860, 560);
+        mainWindow.setSize(1080, 690, true);
         mainWindow.setAlwaysOnTop(updated.alwaysOnTop);
       } else {
         mainWindow.setMinimumSize(400, 720);
@@ -235,6 +249,7 @@ function registerIpc(): void {
   ipcMain.handle('korda:catalog-album', (_e, id: string) => catalog.getAlbumTracks(id));
   ipcMain.handle('korda:catalog-playlist', (_e, id: string) => catalog.getPlaylistTracks(id));
   ipcMain.handle('korda:catalog-radio', (_e, videoId: string) => catalog.getRadioQueue(videoId));
+  ipcMain.handle('korda:catalog-sponsor', (_e, videoId: string) => fetchSponsorSegments(videoId));
   ipcMain.handle('korda:catalog-live', () => catalog.getLiveStations());
 
   ipcMain.handle(

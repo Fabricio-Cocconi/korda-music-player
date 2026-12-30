@@ -51,6 +51,7 @@ export const Mp3WindowBar: React.FC = () => {
             borderRadius: '50%',
             background: skin.accent,
             boxShadow: `0 0 8px ${skin.accent}`,
+            transition: 'background 450ms ease, box-shadow 450ms ease',
           }}
         />
         <span

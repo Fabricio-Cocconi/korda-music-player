@@ -7,16 +7,26 @@ import { AudioProxyServer } from '../electron/audioProxy';
 import { CipherSolver } from '../electron/catalog/cipherSolver';
 import { MusicCatalogClient } from '../electron/catalog/musicCatalog';
 import { orderAudioFormats, resolveTrackStreamWithFallback, StreamResolver } from '../electron/catalog/streamResolver';
+import { clearSponsorCacheForTest, fetchSponsorSegments, findActiveSponsorSkip } from '../electron/catalog/sponsorBlock';
 import { parseLrcLines } from '../electron/lyricsClient';
 import { KordaStore } from '../electron/storage/kordaStore';
 import { checkForUpdates, isNewerVersion } from '../electron/updater';
-import { computeEqHeadroomGain, computeSensoryDspParams } from '../src/audio/studioEngine';
+import { computeEqHeadroomGain, computeRemixDspParams, computeSensoryDspParams } from '../src/audio/studioEngine';
 import { playStartupChord, resetUiSynthForTest } from '../src/audio/uiSynth';
 import { KORDA_SKINS } from '../src/theme/skins';
 import { radToClockDeg } from '../src/components/KordaWheel';
 import { computeWordProgress } from '../src/components/DynamicLyricsScreen';
 import { computeWaveHeights } from '../src/components/VinylTurntableScreen';
-import { DEFAULT_KORDA_SETTINGS, EQ_PRESET_PROFILES, EQ_PRESETS, resolveTrackArtwork } from '../shared/kordaTypes';
+import { generateTrackWaveform } from '../src/components/WaveformScrubber';
+import { applyDynamicToneToSkin, deriveFallbackTone } from '../src/theme/dynamicTone';
+import {
+  DEFAULT_KORDA_REMIX,
+  DEFAULT_KORDA_SETTINGS,
+  EQ_PRESET_PROFILES,
+  EQ_PRESETS,
+  REMIX_PRESETS,
+  resolveTrackArtwork,
+} from '../shared/kordaTypes';
 
 describe('KORDA Core, DSP & Persistence', () => {
   it('detects newer GitHub Release semver tags cleanly', () => {
@@ -571,5 +581,95 @@ describe('KORDA Core, DSP & Persistence', () => {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('generates deterministic bounded waveforms and applies dynamic cover tones cleanly', () => {
+    const w1 = generateTrackWaveform('online|abc123', 56);
+    const w2 = generateTrackWaveform('online|abc123', 56);
+    const w3 = generateTrackWaveform('online|xyz789', 56);
+    expect(w1.length).toBe(56);
+    expect(w1).toEqual(w2);
+    expect(w1).not.toEqual(w3);
+    expect(w1.every((v) => v >= 0.16 && v <= 1)).toBe(true);
+
+    const base = KORDA_SKINS.STUDIO_JADE;
+    const tone = deriveFallbackTone('online|cover-test');
+    expect(applyDynamicToneToSkin(base, tone, false)).toBe(base);
+    expect(applyDynamicToneToSkin(base, null, true)).toBe(base);
+
+    const tinted = applyDynamicToneToSkin(base, tone, true);
+    expect(tinted.accent).toBe(tone.accent);
+    expect(tinted.vuGlow).toBe(tone.vuGlow);
+    expect(tinted.bodyTop).toBe(base.bodyTop);
+    expect(tinted.isLightBody).toBe(base.isLightBody);
+
+    expect(DEFAULT_KORDA_SETTINGS.dynamicAccent).toBe(true);
+    expect(DEFAULT_KORDA_SETTINGS.wheelCollapsed).toBe(false);
+    expect(DEFAULT_KORDA_SETTINGS.sponsorBlock).toBe(true);
+  });
+
+  it('computes bounded Remix Lab DSP params and skips SponsorBlock segments once per start', async () => {
+    const normal = computeRemixDspParams(DEFAULT_KORDA_REMIX);
+    expect(normal.playbackRate).toBe(1);
+    expect(normal.preservePitch).toBe(true);
+    expect(normal.lofiCutoffHz).toBe(20000);
+    expect(normal.remixWet).toBe(0);
+
+    const slowed = computeRemixDspParams({ preset: 'Slowed + Reverb', ...REMIX_PRESETS['Slowed + Reverb'] });
+    expect(slowed.playbackRate).toBeCloseTo(0.84, 3);
+    expect(slowed.preservePitch).toBe(false);
+    expect(slowed.remixWet).toBeGreaterThan(0.3);
+
+    const clamped = computeRemixDspParams({ preset: 'Custom', speed: 3.5, preservePitch: false, reverb: 150, lofi: 120 });
+    expect(clamped.playbackRate).toBe(1.75);
+    expect(clamped.lofiCutoffHz).toBe(1350);
+    expect(clamped.remixWet).toBeCloseTo(0.62, 3);
+
+    expect(Object.keys(REMIX_PRESETS)).toEqual([
+      'Normal',
+      'Slowed + Reverb',
+      'Nightcore',
+      '432 Hz',
+      'Lo-Fi Radio',
+      'Submarino',
+    ]);
+
+    clearSponsorCacheForTest();
+    let calls = 0;
+    const mockFetch: typeof fetch = async (input) => {
+      calls += 1;
+      const url = String(input);
+      if (url.includes('dQw4w9WgXcQ')) {
+        return new Response(
+          JSON.stringify([
+            { segment: [18.5, 29.0], category: 'music_offtopic' },
+            { segment: [0, 0.8], category: 'intro' }, // too short (<1.5s), filtered out
+            { segment: [1.0, 12.2], category: 'intro' },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const segs = await fetchSponsorSegments('dQw4w9WgXcQ', mockFetch);
+    expect(segs.length).toBe(2);
+    expect(segs[0].startMs).toBe(1000);
+    expect(segs[1].startMs).toBe(18500);
+    // Cached repeat call shouldn't hit fetch again
+    await fetchSponsorSegments('dQw4w9WgXcQ', mockFetch);
+    expect(calls).toBe(1);
+
+    const miss = await fetchSponsorSegments('abcdefghijk', mockFetch);
+    expect(miss).toEqual([]);
+    await fetchSponsorSegments('abcdefghijk', mockFetch);
+    expect(calls).toBe(2);
+
+    const skipped = new Set<number>();
+    const hit1 = findActiveSponsorSkip(5000, segs, skipped);
+    expect(hit1?.startMs).toBe(1000);
+    skipped.add(hit1!.startMs);
+    expect(findActiveSponsorSkip(5000, segs, skipped)).toBeNull();
+    expect(findActiveSponsorSkip(20000, segs, skipped)?.startMs).toBe(18500);
   });
 });

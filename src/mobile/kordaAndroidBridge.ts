@@ -15,6 +15,7 @@ import {
   type UpdateCheckResult,
 } from '../../shared/kordaTypes';
 import { MusicCatalogClient } from '../../electron/catalog/musicCatalog';
+import { fetchSponsorSegments } from '../../electron/catalog/sponsorBlock';
 import { resolveTrackStreamWithFallback, StreamResolver } from '../../electron/catalog/streamResolver';
 import { fetchSyncedLyrics } from '../../electron/lyricsClient';
 import { checkForUpdates } from '../../electron/updater';
@@ -43,7 +44,7 @@ interface MobilePersistedState {
   settings: KordaSettings;
 }
 
-const ANDROID_APP_VERSION = '1.4.1';
+const ANDROID_APP_VERSION = '1.5.0';
 const STORAGE_KEY = 'korda-mobile-state-v1';
 const PHONE_FOLDER_LABEL = 'Teléfono · Canciones elegidas';
 
@@ -536,6 +537,7 @@ export function installKordaMobileBridgeIfNeeded(): void {
       album: (id: string) => catalog.getAlbumTracks(id),
       playlist: (id: string) => catalog.getPlaylistTracks(id),
       radio: (videoId: string) => catalog.getRadioQueue(videoId),
+      sponsorSegments: (videoId: string) => fetchSponsorSegments(videoId, httpFetch),
       liveStations: () => catalog.getLiveStations(),
       resolveStream: async (
         track: KordaTrack,

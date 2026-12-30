@@ -12,6 +12,7 @@ import type {
   KordaTrack,
   KordaWindowMode,
   LyricsPayload,
+  SponsorSegment,
   StreamResolution,
   UpdateCheckResult,
 } from '../shared/kordaTypes';
@@ -58,6 +59,7 @@ export interface KordaBridge {
     album: (id: string) => Promise<{ album: KordaAlbum; tracks: KordaTrack[] }>;
     playlist: (id: string) => Promise<KordaTrack[]>;
     radio: (videoId: string) => Promise<KordaTrack[]>;
+    sponsorSegments: (videoId: string) => Promise<SponsorSegment[]>;
     liveStations: () => Promise<KordaTrack[]>;
     resolveStream: (track: KordaTrack, opts?: { forceRefresh?: boolean; preferAac?: boolean }) => Promise<StreamResolution>;
   };
