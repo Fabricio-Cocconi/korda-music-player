@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
   ChevronRight,
   Clock,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { resolveTrackArtwork, type KordaTrack } from '../../shared/kordaTypes';
 import type { KordaSkin } from '../theme/skins';
+import { scrollChildIntoViewFast } from '../utils/fastScroll';
 
 export interface HomeActionItem {
   key: string;
@@ -118,7 +119,7 @@ const EqMiniBars: React.FC<{ color: string; playing: boolean }> = ({ color, play
   </span>
 );
 
-export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
+const KordaHomeScreenInner: React.FC<KordaHomeScreenProps> = ({
   skin,
   dynamicTintSurface,
   cursor,
@@ -142,14 +143,26 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
   skinLabel,
   actions,
 }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
+  const lastClickIdxRef = useRef<number | null>(null);
   const actionList = buildHomeActionList(queueCount > 0, actions, Boolean(currentTrack));
   const activeIdx = Math.max(0, Math.min(actionList.length - 1, cursor));
 
   useEffect(() => {
-    const el = itemRefs.current[activeIdx];
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (lastClickIdxRef.current === activeIdx) {
+      lastClickIdxRef.current = null;
+      return;
+    }
+    lastClickIdxRef.current = null;
+    scrollChildIntoViewFast(scrollRef.current, itemRefs.current[activeIdx], 42);
   }, [activeIdx]);
+
+  const selectByTap = (idx: number, fn: () => void) => {
+    lastClickIdxRef.current = idx;
+    onCursorChange(idx);
+    fn();
+  };
 
   const setRef = (idx: number) => (el: HTMLElement | null) => {
     itemRefs.current[idx] = el;
@@ -209,7 +222,8 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
 
   return (
     <div
-      className="studio-scroll"
+      ref={scrollRef}
+      className="studio-scroll studio-scroll-y"
       style={{
         flex: 1,
         minHeight: 0,
@@ -224,11 +238,7 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
       {/* SECTION 1 — HERO STAGE (Index 0) */}
       <div
         ref={setRef(0)}
-        onClick={() => {
-          onCursorChange(0);
-          if (currentTrack) actions.openNowPlaying();
-          else actions.openParaTi();
-        }}
+        onClick={() => selectByTap(0, currentTrack ? actions.openNowPlaying : actions.openParaTi)}
         className="korda-pressable"
         style={{
           position: 'relative',
@@ -255,6 +265,7 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
               <img
                 src={heroArt}
                 alt=""
+                decoding="async"
                 referrerPolicy="no-referrer"
                 style={{
                   position: 'absolute',
@@ -413,10 +424,7 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
               ref={setRef(tile.idx)}
               type="button"
               className="korda-pressable"
-              onClick={() => {
-                onCursorChange(tile.idx);
-                tile.onClick();
-              }}
+              onClick={() => selectByTap(tile.idx, tile.onClick)}
               style={{
                 ...cardSurface(focused),
                 borderRadius: 14,
@@ -488,10 +496,7 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
                 ref={setRef(deck.idx)}
                 type="button"
                 className="korda-pressable"
-                onClick={() => {
-                  onCursorChange(deck.idx);
-                  deck.onClick();
-                }}
+                onClick={() => selectByTap(deck.idx, deck.onClick)}
                 style={{
                   ...cardSurface(focused),
                   borderRadius: 14,
@@ -556,10 +561,7 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
               key={row.idx}
               ref={setRef(row.idx)}
               type="button"
-              onClick={() => {
-                onCursorChange(row.idx);
-                row.onClick();
-              }}
+              onClick={() => selectByTap(row.idx, row.onClick)}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -608,3 +610,5 @@ export const KordaHomeScreen: React.FC<KordaHomeScreenProps> = ({
     </div>
   );
 };
+
+export const KordaHomeScreen = memo(KordaHomeScreenInner);

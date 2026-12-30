@@ -44,7 +44,7 @@ interface MobilePersistedState {
   settings: KordaSettings;
 }
 
-const ANDROID_APP_VERSION = '1.5.0';
+const ANDROID_APP_VERSION = '1.5.1';
 const STORAGE_KEY = 'korda-mobile-state-v1';
 const PHONE_FOLDER_LABEL = 'Teléfono · Canciones elegidas';
 

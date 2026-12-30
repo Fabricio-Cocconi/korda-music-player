@@ -402,17 +402,30 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                 }}
               />
             ) : wallpaperMode === 'ARTWORK' && currentArtUrl ? (
-              <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 0,
+                  pointerEvents: 'none',
+                  overflow: 'hidden',
+                  contain: 'strict',
+                }}
+              >
                 <img
                   src={currentArtUrl}
                   alt=""
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   style={{
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
-                    filter: 'blur(36px) saturate(1.45) brightness(0.42)',
-                    transform: 'scale(1.24)',
+                    filter: isAndroid
+                      ? 'blur(20px) saturate(1.35) brightness(0.4)'
+                      : 'blur(34px) saturate(1.45) brightness(0.42)',
+                    transform: 'translate3d(0, 0, 0) scale(1.22)',
+                    willChange: 'transform',
                     transition: 'opacity 420ms ease',
                   }}
                 />
@@ -435,8 +448,8 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                 height: 38,
                 padding: '0 12px',
                 borderBottom: '1px solid rgba(255,255,255,0.08)',
-                background: 'rgba(255,255,255,0.04)',
-                backdropFilter: 'blur(12px)',
+                background: isAndroid ? 'rgba(7, 11, 22, 0.94)' : 'rgba(255,255,255,0.04)',
+                backdropFilter: isAndroid ? undefined : 'blur(12px)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -573,8 +586,10 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                     margin: '4px 8px 8px',
                     borderRadius: 14,
                     overflow: 'hidden',
-                    background: dynamicTintSurface ?? 'rgba(8, 13, 25, 0.86)',
-                    backdropFilter: 'blur(16px)',
+                    background: isAndroid
+                      ? dynamicTintSurface ?? 'rgba(8, 13, 25, 0.95)'
+                      : dynamicTintSurface ?? 'rgba(8, 13, 25, 0.86)',
+                    backdropFilter: isAndroid ? undefined : 'blur(16px)',
                     border: `1px solid ${skin.accent}3a`,
                     boxShadow: `0 10px 26px rgba(0,0,0,0.46), 0 0 18px ${skin.vuGlow}`,
                     transition: 'background 500ms ease, border-color 420ms ease, box-shadow 500ms ease',
@@ -785,8 +800,10 @@ export const Mp3DeviceShell: React.FC<Mp3DeviceShellProps> = ({
                 gap: 6,
                 padding: '6px 8px',
                 borderRadius: 18,
-                background: skin.isLightBody ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)',
-                backdropFilter: 'blur(16px)',
+                background: isAndroid
+                  ? skin.isLightBody ? 'rgba(220,224,230,0.94)' : 'rgba(10,16,30,0.94)'
+                  : skin.isLightBody ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)',
+                backdropFilter: isAndroid ? undefined : 'blur(16px)',
                 border: `1px solid ${skin.wheelRim}`,
                 flexShrink: 0,
               }}

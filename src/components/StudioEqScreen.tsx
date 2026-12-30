@@ -120,7 +120,7 @@ export const StudioEqScreen: React.FC<StudioEqScreenProps> = ({ activeBand, onSe
 
   return (
     <div
-      className="studio-scroll"
+      className="studio-scroll studio-scroll-y"
       style={{
         flex: 1,
         minHeight: 0,
@@ -516,7 +516,7 @@ export const StudioEqScreen: React.FC<StudioEqScreenProps> = ({ activeBand, onSe
 
       {/* Scrollable Preset Strip */}
       <div
-        className="studio-scroll"
+        className="studio-scroll studio-scroll-x"
         style={{
           display: 'flex',
           gap: 5,

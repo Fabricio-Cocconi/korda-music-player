@@ -272,7 +272,7 @@ export const DesktopStudioPanel: React.FC = () => {
           <SpectrumCanvasStage />
         ) : (
           <div
-            className="studio-scroll"
+            className="studio-scroll studio-scroll-y"
             style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 8px 12px', display: 'flex', flexDirection: 'column', gap: 5 }}
           >
             {/* Multi-Queue Switcher Strip */}

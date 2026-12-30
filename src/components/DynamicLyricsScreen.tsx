@@ -364,7 +364,7 @@ export const DynamicLyricsScreen: React.FC = () => {
 
       {/* Borderless Editorial Karaoke Stage with Vertical Edge Fade Mask */}
       <div
-        className="studio-scroll"
+        className="studio-scroll studio-scroll-y"
         style={{
           position: 'relative',
           zIndex: 2,

@@ -205,7 +205,7 @@ export const RemixLabScreen: React.FC<RemixLabScreenProps> = ({
 
   return (
     <div
-      className="studio-scroll"
+      className="studio-scroll studio-scroll-y"
       style={{
         flex: 1,
         minHeight: 0,
@@ -337,7 +337,7 @@ export const RemixLabScreen: React.FC<RemixLabScreenProps> = ({
 
       {/* 1-Tap Presets Strip */}
       <div
-        className="studio-scroll"
+        className="studio-scroll studio-scroll-x"
         style={{
           display: 'flex',
           gap: 5,

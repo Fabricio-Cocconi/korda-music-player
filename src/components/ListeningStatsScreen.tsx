@@ -36,7 +36,7 @@ export const ListeningStatsScreen: React.FC<ListeningStatsScreenProps> = ({
 
   return (
     <div
-      className="studio-scroll"
+      className="studio-scroll studio-scroll-y"
       style={{
         flex: 1,
         minHeight: 0,

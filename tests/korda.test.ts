@@ -14,7 +14,7 @@ import { checkForUpdates, isNewerVersion } from '../electron/updater';
 import { computeEqHeadroomGain, computeRemixDspParams, computeSensoryDspParams } from '../src/audio/studioEngine';
 import { playStartupChord, resetUiSynthForTest } from '../src/audio/uiSynth';
 import { KORDA_SKINS } from '../src/theme/skins';
-import { radToClockDeg } from '../src/components/KordaWheel';
+import { computeWheelStep, radToClockDeg } from '../src/components/KordaWheel';
 import { computeWordProgress } from '../src/components/DynamicLyricsScreen';
 import { computeWaveHeights } from '../src/components/VinylTurntableScreen';
 import { generateTrackWaveform } from '../src/components/WaveformScrubber';
@@ -671,5 +671,17 @@ describe('KORDA Core, DSP & Persistence', () => {
     skipped.add(hit1!.startMs);
     expect(findActiveSponsorSkip(5000, segs, skipped)).toBeNull();
     expect(findActiveSponsorSkip(20000, segs, skipped)?.startMs).toBe(18500);
+  });
+
+  it('accelerates Click Wheel steps on long lists while keeping short lists 1:1', () => {
+    expect(computeWheelStep(0, 20, 50)).toBe(0);
+    expect(computeWheelStep(1, 10, 50)).toBe(1);
+    expect(computeWheelStep(-1, 10, 50)).toBe(-1);
+    expect(computeWheelStep(2, 12, 10)).toBe(2);
+    expect(computeWheelStep(1, 22, 12)).toBe(1); // short list stays 1:1
+    expect(computeWheelStep(1, 22, 24)).toBe(2); // medium/long list accelerates x2
+    expect(computeWheelStep(1, 32, 60)).toBe(3); // very fast spin on long list x3
+    expect(computeWheelStep(-2, 32, 60)).toBe(-6); // reverse direction clamped to 6
+    expect(computeWheelStep(4, 32, 60)).toBe(6); // clamped to 6
   });
 });

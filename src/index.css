@@ -19,6 +19,20 @@ body,
   user-select: none;
 }
 
+.studio-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.studio-scroll-y {
+  touch-action: pan-y;
+  contain: layout style;
+}
+
+.studio-scroll-x {
+  touch-action: pan-x;
+}
+
 .studio-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

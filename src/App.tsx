@@ -14,7 +14,7 @@ import { CoverCarouselScreen } from './components/CoverCarouselScreen';
 import { DynamicLyricsScreen } from './components/DynamicLyricsScreen';
 import { KordaBootSplash } from './components/KordaBootSplash';
 import { buildHomeActionList, KordaHomeScreen } from './components/KordaHomeScreen';
-import type { WheelAction } from './components/KordaWheel';
+import { computeWheelStep, type WheelAction } from './components/KordaWheel';
 import { MiniBarView } from './components/MiniBarView';
 import { Mp3DeviceShell } from './components/Mp3DeviceShell';
 import { Mp3ListScreen, type Mp3Row } from './components/Mp3ListScreen';
@@ -959,9 +959,38 @@ const Mp3Content: React.FC = () => {
     [playTracks, push, showToast],
   );
 
+  // Ref snapshot so handleWheelAction stays stable (zero KordaWheel re-renders on cursor ticks!)
+  const wheelStateRef = useRef({
+    top,
+    rows,
+    homeActionItems,
+    coverPool,
+    remix,
+    remixKnobCursor,
+    eqBandCursor,
+    eq: settings.eq,
+    npMode,
+    npActionIdx,
+  });
+  wheelStateRef.current = {
+    top,
+    rows,
+    homeActionItems,
+    coverPool,
+    remix,
+    remixKnobCursor,
+    eqBandCursor,
+    eq: settings.eq,
+    npMode,
+    npActionIdx,
+  };
+  const triggerNpActionRef = useRef(triggerNowPlayingAction);
+  triggerNpActionRef.current = triggerNowPlayingAction;
+
   // Master Circular Click Wheel & Keyboard Router
   const handleWheelAction = useCallback(
     (act: WheelAction) => {
+      const ws = wheelStateRef.current;
       if (act.type === 'PRESS') {
         if (act.button === 'PLAY_PAUSE') {
           togglePlayPause();
@@ -976,7 +1005,7 @@ const Mp3Content: React.FC = () => {
           return;
         }
         if (act.button === 'MENU') {
-          if (top.id === 'NOW_PLAYING' && npMode !== 'VOL') {
+          if (ws.top.id === 'NOW_PLAYING' && ws.npMode !== 'VOL') {
             setNpMode('VOL');
             return;
           }
@@ -984,43 +1013,43 @@ const Mp3Content: React.FC = () => {
           return;
         }
         if (act.button === 'CENTER') {
-          if (top.id === 'REMIX_LAB') {
+          if (ws.top.id === 'REMIX_LAB') {
             setRemixKnobCursor((k) => (k + 1) % 3);
             return;
           }
-          if (top.id === 'NOW_PLAYING') {
-            if (npMode === 'VOL') setNpMode('SCRUB');
-            else if (npMode === 'SCRUB') setNpMode('ACTIONS');
+          if (ws.top.id === 'NOW_PLAYING') {
+            if (ws.npMode === 'VOL') setNpMode('SCRUB');
+            else if (ws.npMode === 'SCRUB') setNpMode('ACTIONS');
             else {
               const actions: NowPlayingAction[] = [
                 'SHUFFLE', 'REPEAT', 'LIKE', 'REMIX', 'LYRICS', 'EQ', 'MORE',
               ];
-              triggerNowPlayingAction(actions[npActionIdx]);
+              triggerNpActionRef.current(actions[ws.npActionIdx]);
             }
             return;
           }
-          if (top.id === 'COVER_FLOW') {
-            if (coverPool.length > 0) {
-              const idx = Math.max(0, Math.min(coverPool.length - 1, top.cursor));
-              void playTracks(coverPool, idx);
+          if (ws.top.id === 'COVER_FLOW') {
+            if (ws.coverPool.length > 0) {
+              const idx = Math.max(0, Math.min(ws.coverPool.length - 1, ws.top.cursor));
+              void playTracks(ws.coverPool, idx);
               push({ id: 'NOW_PLAYING', cursor: 0 });
             }
             return;
           }
-          if (top.id === 'LYRICS') {
+          if (ws.top.id === 'LYRICS') {
             togglePlayPause();
             return;
           }
-          if (top.id === 'EQ') {
+          if (ws.top.id === 'EQ') {
             setEqBandCursor((b) => (b + 1) % 5);
             return;
           }
-          if (top.id === 'HOME') {
-            const sel = homeActionItems[Math.max(0, Math.min(homeActionItems.length - 1, top.cursor))];
+          if (ws.top.id === 'HOME') {
+            const sel = ws.homeActionItems[Math.max(0, Math.min(ws.homeActionItems.length - 1, ws.top.cursor))];
             sel?.onSelect();
             return;
           }
-          const sel = rows[Math.max(0, Math.min(rows.length - 1, top.cursor))];
+          const sel = ws.rows[Math.max(0, Math.min(ws.rows.length - 1, ws.top.cursor))];
           sel?.onSelect();
           return;
         }
@@ -1028,87 +1057,80 @@ const Mp3Content: React.FC = () => {
 
       if (act.type === 'ROTATE') {
         const clk = getClockSnapshot();
-        if (top.id === 'REMIX_LAB') {
-          if (remixKnobCursor === 0) {
-            const nextSpeed = Math.max(0.5, Math.min(1.75, Math.round((remix.speed + act.detents * 0.02) * 100) / 100));
+        if (ws.top.id === 'REMIX_LAB') {
+          if (ws.remixKnobCursor === 0) {
+            const nextSpeed = Math.max(0.5, Math.min(1.75, Math.round((ws.remix.speed + act.detents * 0.02) * 100) / 100));
             updateRemix({ preset: 'Custom', speed: nextSpeed });
-          } else if (remixKnobCursor === 1) {
-            const nextRev = Math.max(0, Math.min(100, Math.round(remix.reverb + act.detents * 4)));
+          } else if (ws.remixKnobCursor === 1) {
+            const nextRev = Math.max(0, Math.min(100, Math.round(ws.remix.reverb + act.detents * 4)));
             updateRemix({ preset: 'Custom', reverb: nextRev });
           } else {
-            const nextLofi = Math.max(0, Math.min(100, Math.round(remix.lofi + act.detents * 4)));
+            const nextLofi = Math.max(0, Math.min(100, Math.round(ws.remix.lofi + act.detents * 4)));
             updateRemix({ preset: 'Custom', lofi: nextLofi });
           }
           return;
         }
 
-        if (top.id === 'NOW_PLAYING') {
-          if (npMode === 'VOL') {
+        if (ws.top.id === 'NOW_PLAYING') {
+          if (ws.npMode === 'VOL') {
             stepVolume(act.detents);
             setNpShowVol(true);
             if (npVolTimer.current) window.clearTimeout(npVolTimer.current);
             npVolTimer.current = window.setTimeout(() => setNpShowVol(false), 1700);
-          } else if (npMode === 'SCRUB' && clk.durationMs > 0) {
+          } else if (ws.npMode === 'SCRUB' && clk.durationMs > 0) {
             const stepMs = Math.max(800, clk.durationMs / 160);
             seekByDelta(act.detents * stepMs);
-          } else if (npMode === 'ACTIONS') {
+          } else if (ws.npMode === 'ACTIONS') {
             setNpActionIdx((i) => Math.max(0, Math.min(6, i + Math.sign(act.detents))));
           }
           return;
         }
 
-        if (top.id === 'LYRICS' || top.id === 'VINYL_DECK') {
+        if (ws.top.id === 'LYRICS' || ws.top.id === 'VINYL_DECK') {
           stepVolume(act.detents);
           return;
         }
 
-        if (top.id === 'EQ') {
-          const nextBands = [...settings.eq.bands] as [number, number, number, number, number];
-          const curVal = nextBands[eqBandCursor] ?? 0;
-          nextBands[eqBandCursor] = Math.max(-12, Math.min(12, Math.round((curVal + act.detents * 0.5) * 2) / 2));
-          void updateEq({ ...settings.eq, enabled: true, preset: 'Personalizado', bands: nextBands });
+        if (ws.top.id === 'EQ') {
+          const nextBands = [...ws.eq.bands] as [number, number, number, number, number];
+          const curVal = nextBands[ws.eqBandCursor] ?? 0;
+          nextBands[ws.eqBandCursor] = Math.max(-12, Math.min(12, Math.round((curVal + act.detents * 0.5) * 2) / 2));
+          void updateEq({ ...ws.eq, enabled: true, preset: 'Personalizado', bands: nextBands });
           return;
         }
 
-        if (top.id === 'COVER_FLOW') {
-          const next = Math.max(0, Math.min(Math.max(0, coverPool.length - 1), top.cursor + Math.sign(act.detents)));
+        if (ws.top.id === 'COVER_FLOW') {
+          const step = computeWheelStep(act.detents, act.velocity, ws.coverPool.length);
+          const next = Math.max(0, Math.min(Math.max(0, ws.coverPool.length - 1), ws.top.cursor + step));
           setCursor(next);
           return;
         }
 
-        if (top.id === 'HOME') {
-          const next = Math.max(0, Math.min(Math.max(0, homeActionItems.length - 1), top.cursor + Math.sign(act.detents)));
+        if (ws.top.id === 'HOME') {
+          const step = computeWheelStep(act.detents, act.velocity, ws.homeActionItems.length);
+          const next = Math.max(0, Math.min(Math.max(0, ws.homeActionItems.length - 1), ws.top.cursor + step));
           setCursor(next);
           return;
         }
 
-        if (rows.length > 0) {
-          const next = Math.max(0, Math.min(rows.length - 1, top.cursor + Math.sign(act.detents)));
+        if (ws.rows.length > 0) {
+          const step = computeWheelStep(act.detents, act.velocity, ws.rows.length);
+          const next = Math.max(0, Math.min(ws.rows.length - 1, ws.top.cursor + step));
           setCursor(next);
         }
       }
     },
     [
-      coverPool,
-      eqBandCursor,
       getClockSnapshot,
-      homeActionItems,
       nextTrack,
-      npActionIdx,
-      npMode,
       playTracks,
       pop,
       previousTrack,
       push,
-      remix,
-      remixKnobCursor,
-      rows,
       seekByDelta,
       setCursor,
-      settings.eq,
       stepVolume,
       togglePlayPause,
-      top,
       updateEq,
       updateRemix,
     ],
@@ -1316,7 +1338,7 @@ const Mp3Content: React.FC = () => {
         ) : top.id === 'VINYL_DECK' ? (
           <VinylTurntableScreen />
         ) : top.id === 'QUEUE' ? (
-          <div className="studio-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="studio-scroll studio-scroll-y" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
             {/* Multi-Queue Persistent Switcher */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, paddingBottom: 6, borderBottom: '1px solid rgba(255,255,255,0.08)', flexShrink: 0 }}>
               {savedQueues.map((sq) => {

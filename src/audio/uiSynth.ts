@@ -26,7 +26,7 @@ function ensureCtx(): AudioContext | null {
 export function playKnobTick(enabled: boolean): void {
   if (!enabled) return;
   const nowMs = performance.now();
-  if (nowMs - lastTickAt < 26) return;
+  if (nowMs - lastTickAt < 32) return;
   lastTickAt = nowMs;
   triggerAndroidHaptic();
 
