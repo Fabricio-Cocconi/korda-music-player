@@ -5,11 +5,11 @@ const COVERS = [
   { file: 'cover_04.svg', title: 'Chrome Type-II', artist: 'Analog Pulse' },
   { file: 'cover_05.svg', title: 'Velvet Wave', artist: 'Sur Stereo' },
   { file: 'cover_06.svg', title: 'Solaris 808', artist: 'Norte FM' },
-  { file: 'cover_07.svg', title: 'Amber Static', artist: 'Cinta Roja' },
+  { file: 'cover_07.svg', title: 'Amber Static', artist: 'Nocturne FM' },
   { file: 'cover_08.svg', title: 'Arctic Mono', artist: 'Nordic Room' },
   { file: 'cover_09.svg', title: 'Crimson Groove', artist: 'Vinilo 33' },
   { file: 'cover_10.svg', title: 'Deep Horizon', artist: 'Orbital 9' },
-  { file: 'cover_11.svg', title: 'Emerald Dub', artist: 'Korda Tape' },
+  { file: 'cover_11.svg', title: 'Emerald Dub', artist: 'Korda Lab' },
   { file: 'cover_12.svg', title: 'Obsidian Gold', artist: 'Studio Zero' },
 ];
 
@@ -164,7 +164,7 @@ const tourEl = document.getElementById('tour');
 const tourMp3 = document.getElementById('tourMp3');
 const tourTitle = document.getElementById('tourScreenTitle');
 const tourMenu = document.getElementById('tourModeMenu');
-const tourTape = document.getElementById('tourModeTape');
+const tourRemix = document.getElementById('tourModeRemix');
 const tourMenuRows = Array.from(document.querySelectorAll('#tourModeMenu .tm-row'));
 const tourWheelTicks = document.querySelector('#tourWheel .wheel-ticks');
 const tourSteps = Array.from(document.querySelectorAll('#tourSteps span'));
@@ -198,14 +198,14 @@ const renderScrollTour = () => {
     tourWheelTicks.style.transform = `rotate(${(p * 360).toFixed(1)}deg)`;
   }
 
-  // Highlight active menu row before switching into Cassette VU
-  const inTape = p >= 0.58;
-  if (!inTape && tourMenuRows.length > 0) {
+  // Highlight active menu row before switching into Remix Lab
+  const inRemix = p >= 0.58;
+  if (!inRemix && tourMenuRows.length > 0) {
     const activeIdx = Math.min(tourMenuRows.length - 1, Math.floor((p / 0.58) * tourMenuRows.length));
     tourMenuRows.forEach((row, idx) => row.classList.toggle('active', idx === activeIdx));
   }
 
-  // Mobile single-card step indicator (0 -> 01 OLED, 1 -> 02 Wheel, 2 -> 03 Cassette)
+  // Mobile single-card step indicator (0 -> 01 Fusion, 1 -> 02 Wheel, 2 -> 03 Remix Lab)
   const mobileStep = p < 0.34 ? 0 : p < 0.64 ? 1 : 2;
   if (callA) callA.classList.toggle('mobile-active', mobileStep === 0);
   if (callB) callB.classList.toggle('mobile-active', mobileStep === 1);
@@ -229,9 +229,9 @@ const renderScrollTour = () => {
   if (dotC) dotC.style.opacity = String(pC > 0.05 ? 1 : 0);
   if (callC) callC.classList.toggle('show', !isMobile && pC > 0.55);
 
-  if (tourMenu) tourMenu.classList.toggle('active', !inTape);
-  if (tourTape) tourTape.classList.toggle('active', inTape);
-  if (tourTitle) tourTitle.textContent = inTape ? 'Estudio Cassette' : 'KORDA MP3';
+  if (tourMenu) tourMenu.classList.toggle('active', !inRemix);
+  if (tourRemix) tourRemix.classList.toggle('active', inRemix);
+  if (tourTitle) tourTitle.textContent = inRemix ? 'Remix Lab' : 'KORDA MP3';
 };
 
 const onScrollTour = () => {
@@ -269,10 +269,10 @@ setInterval(() => {
 }, 3200);
 
 const demoRows = [
-  'Estudio Cassette & VU',
+  'Remix & Slowed Lab',
+  'Tocadiscos Vinilo',
   'Tu Sintonía (Radar)',
   'Carátulas 3D',
-  'Trueno · Radio Gratis',
   'Ecualizador 5B',
   'Acabados & Chasis',
 ];
@@ -341,14 +341,151 @@ if (demoWheelEl) {
   });
 }
 
-// 7. Live Stereo VU Needles Animation in Feature Card
-const vuL = document.getElementById('vuL');
-const vuR = document.getElementById('vuR');
-let tv = 0;
-setInterval(() => {
-  tv += 0.16;
-  const l = -24 + (Math.sin(tv * 1.9) * 0.5 + 0.5) * 42 + Math.sin(tv * 5.3) * 8;
-  const r = -24 + (Math.cos(tv * 1.7) * 0.5 + 0.5) * 40 + Math.cos(tv * 4.9) * 9;
-  if (vuL) vuL.style.transform = `rotate(${l.toFixed(1)}deg)`;
-  if (vuR) vuR.style.transform = `rotate(${r.toFixed(1)}deg)`;
-}, 110);
+// 7. Real App Screenshots Gallery + Lightbox
+const SHOTS = [
+  {
+    src: './assets/screenshots/home-handheld.png',
+    alt: 'Pantalla de inicio visual de Korda v1.5.1',
+    orientation: 'portrait',
+    tag: 'Home Studio Fusion',
+    title: 'Inicio visual con hero dinámico',
+    desc: 'Tarjeta Hero de reproducción activa (o portadas en abanico 3D cuando está en espera), grilla de descubrimiento, decks analógicos y mini-reproductor flotante tintado según la carátula.',
+    badges: ['Color dinámico', 'Rueda 120 FPS', '0-Login'],
+  },
+  {
+    src: './assets/screenshots/now-playing.png',
+    alt: 'Pantalla Reproduciendo con Waveform Scrubber interactivo',
+    orientation: 'portrait',
+    tag: 'Reproducción inmersiva',
+    title: 'Now Playing con Waveform Scrubber',
+    desc: 'Forma de onda HiDPI en canvas con tooltip flotante al deslizar, botón Play/Pausa squircle, halo reactivo a graves, gestos táctiles para cambiar pista y vista previa de letra sincronizada.',
+    badges: ['Waveform real', 'Gestos táctiles', 'SponsorBlock'],
+  },
+  {
+    src: './assets/screenshots/remix-lab.png',
+    alt: 'Remix & Slowed Lab con preset Slowed + Reverb y Bucle A-B',
+    orientation: 'portrait',
+    tag: 'Exclusivo · Atajo R',
+    title: 'Remix & Slowed Lab en vivo',
+    desc: 'Cambia velocidad (0.50×–1.75×), Pitch fijo/vivo, Reverb espacial y filtro Lo-Fi con 6 presets de un toque y Bucle A–B visual para repetir fragmentos exactos.',
+    badges: ['Slowed + Reverb', 'Nightcore / 432 Hz', 'Bucle A–B'],
+  },
+  {
+    src: './assets/screenshots/mobile-amplia.png',
+    alt: 'Modo Amplia en móvil con rueda plegada y barra inferior',
+    orientation: 'portrait',
+    tag: 'Experiencia móvil',
+    title: 'Modo Amplia con barra Liquid Glass',
+    desc: 'Toca “Amplia” para plegar la rueda y aprovechar toda la pantalla del celular con navegación inferior de 4 pestañas, scroll instantáneo y mini-player flotante.',
+    badges: ['Rueda plegable', 'Android WebView 120 FPS', 'Scroll fluido'],
+  },
+  {
+    src: './assets/screenshots/desktop-split.png',
+    alt: 'Vista PC Split con Panel Estudio y Espectro RTA de 24 bandas',
+    orientation: 'landscape',
+    tag: 'Escritorio Windows · SPLIT',
+    title: 'Panel Estudio con Espectro RTA',
+    desc: 'Alterna la bahía derecha entre la rueda táctil y un panel de estudio con Cola Multi-Lista, Letras sincronizadas en vivo y analizador de espectro estéreo de 24 bandas.',
+    badges: ['1080×690 Split', 'Espectro RTA 24B', 'Multi-Cola'],
+  },
+  {
+    src: './assets/screenshots/vinyl-deck.png',
+    alt: 'Tocadiscos Vinilo 33 RPM girando con brazo animado',
+    orientation: 'portrait',
+    tag: 'Deck analógico',
+    title: 'Tocadiscos Vinilo 33 RPM',
+    desc: 'Disco giratorio con microsurcos especulares, etiqueta de portada en el centro, brazo animado sincronizado con Play/Pausa y visualizador de onda en tiempo real.',
+    badges: ['33 RPM real', 'Brazo animado', 'Color dinámico'],
+  },
+];
+
+// Preload all real screenshots so Lightbox switching is instantaneous
+SHOTS.forEach((s) => {
+  const pre = new Image();
+  pre.src = s.src;
+});
+
+let shotIdx = 0;
+const galleryFrame = document.getElementById('galleryFrame');
+const galleryImg = document.getElementById('galleryImg');
+const galleryTag = document.getElementById('galleryTag');
+const galleryTitle = document.getElementById('galleryTitle');
+const galleryDesc = document.getElementById('galleryDesc');
+const galleryBadges = document.getElementById('galleryBadges');
+const galleryCount = document.getElementById('galleryCount');
+const galleryTabs = Array.from(document.querySelectorAll('#galleryTabs .gtab'));
+const galleryThumbs = Array.from(document.querySelectorAll('#galleryThumbs .gthumb'));
+
+const renderShot = (idx) => {
+  const safe = (idx + SHOTS.length) % SHOTS.length;
+  shotIdx = safe;
+  const s = SHOTS[safe];
+  if (galleryFrame) {
+    galleryFrame.className = `shot-frame ${s.orientation}`;
+  }
+  if (galleryImg) {
+    galleryImg.src = s.src;
+    galleryImg.alt = s.alt;
+  }
+  if (galleryTag) galleryTag.textContent = s.tag;
+  if (galleryTitle) galleryTitle.textContent = s.title;
+  if (galleryDesc) galleryDesc.textContent = s.desc;
+  if (galleryCount) galleryCount.textContent = `${safe + 1} / ${SHOTS.length}`;
+  if (galleryBadges) {
+    galleryBadges.innerHTML = s.badges.map((b) => `<span>${b}</span>`).join('');
+  }
+  galleryTabs.forEach((b, i) => {
+    const active = i === safe;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  galleryThumbs.forEach((b, i) => b.classList.toggle('active', i === safe));
+};
+
+galleryTabs.forEach((b) => {
+  b.addEventListener('click', () => renderShot(Number(b.getAttribute('data-shot') || 0)));
+});
+galleryThumbs.forEach((b) => {
+  b.addEventListener('click', () => renderShot(Number(b.getAttribute('data-shot') || 0)));
+});
+document.getElementById('galleryPrev')?.addEventListener('click', () => renderShot(shotIdx - 1));
+document.getElementById('galleryNext')?.addEventListener('click', () => renderShot(shotIdx + 1));
+
+// Lightbox
+const lightbox = document.getElementById('lightbox');
+const lbImg = document.getElementById('lbImg');
+const lbCaption = document.getElementById('lbCaption');
+const openLightbox = (idx) => {
+  const safe = (idx + SHOTS.length) % SHOTS.length;
+  shotIdx = safe;
+  const s = SHOTS[safe];
+  if (!lightbox || !lbImg || !s) return;
+  lbImg.src = s.src;
+  lbImg.alt = s.alt;
+  if (lbCaption) lbCaption.textContent = `${s.title} — ${s.tag} (${safe + 1}/${SHOTS.length})`;
+  lightbox.hidden = false;
+};
+const closeLightbox = () => {
+  if (lightbox) lightbox.hidden = true;
+};
+const stepLightbox = (delta) => {
+  renderShot(shotIdx + delta);
+  openLightbox(shotIdx);
+};
+galleryFrame?.addEventListener('click', () => openLightbox(shotIdx));
+document.querySelectorAll('[data-open-shot]').forEach((el) => {
+  el.addEventListener('click', () => openLightbox(Number(el.getAttribute('data-open-shot') || 0)));
+});
+document.getElementById('lbClose')?.addEventListener('click', closeLightbox);
+document.getElementById('lbPrev')?.addEventListener('click', () => stepLightbox(-1));
+document.getElementById('lbNext')?.addEventListener('click', () => stepLightbox(1));
+lightbox?.addEventListener('click', (e) => {
+  if (e.target === lightbox) closeLightbox();
+});
+window.addEventListener('keydown', (e) => {
+  if (lightbox && !lightbox.hidden) {
+    if (e.key === 'Escape') closeLightbox();
+    else if (e.key === 'ArrowRight') stepLightbox(1);
+    else if (e.key === 'ArrowLeft') stepLightbox(-1);
+  }
+});

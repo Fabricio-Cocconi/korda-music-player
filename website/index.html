@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>KORDA — Reproductor MP3 clásico reinventado para Windows PC (MIT Open Source)</title>
+    <title>KORDA v1.5.1 — Studio Fusion, Remix Lab y música gratis para Windows &amp; Android</title>
     <meta
       name="description"
-      content="KORDA: reproductor MP3 de bolsillo para Windows con rueda circular LED, Estudio Cassette con vúmetros estéreo L/R, 7 acabados anodizados y música gratis sin iniciar sesión."
+      content="KORDA v1.5.1: reproductor de música open source para Windows y Android con rueda táctil 120 FPS de 24 LEDs, color dinámico de carátula, Remix & Slowed Lab, SponsorBlock, tarjetas de letras PNG y catálogo gratis sin cuentas."
     />
     <link rel="stylesheet" href="./styles.css" />
   </head>
@@ -20,9 +20,10 @@
         <span>KORDA</span>
       </a>
       <nav class="nav-links" aria-label="Navegación principal">
+        <a href="#galeria">Galería</a>
         <a href="#tour">Recorrido 3D</a>
         <a href="#customise">Acabados</a>
-        <a href="#features">Estudio VU</a>
+        <a href="#novedades">Novedades</a>
         <a href="#specs">Specs</a>
         <a href="#autor">Autor</a>
         <a class="nav-support" href="https://cafecito.app/fabriciococconi" target="_blank" rel="noopener noreferrer">Cafecito</a>
@@ -38,9 +39,9 @@
     </header>
 
     <main>
-      <!-- HERO WITH 3D FLOWING ORIGINAL COVERS & CENTERED MP3 HARDWARE -->
+      <!-- HERO WITH 3D FLOWING COVERS & CENTERED MP3 HARDWARE -->
       <section class="hero" id="hero">
-        <p class="eyebrow">OPEN SOURCE MIT · WINDOWS PC &amp; ANDROID APK</p>
+        <p class="eyebrow">OPEN SOURCE MIT · v1.5.1 · WINDOWS PC &amp; ANDROID APK</p>
         <h1 class="wordmark glitter" data-glitter aria-label="KORDA">
           <span class="g-text">KORDA</span>
           <span class="g-flakes-a" aria-hidden="true">KORDA</span>
@@ -48,7 +49,7 @@
           <span class="g-sheen" aria-hidden="true">KORDA</span>
         </h1>
         <p class="hero-sub">
-          La magia del reproductor MP3 clásico en tu PC y Android: rueda táctil circular con 24 LEDs, pletina Cassette con vúmetros estéreo y catálogo gratis sin cuentas.
+          Rueda táctil de 120 FPS con 24 LEDs, color dinámico de carátula, <strong>Remix &amp; Slowed Lab</strong>, SponsorBlock automático y catálogo gratis sin cuentas para Windows y Android.
         </p>
 
         <div class="hero-stage" id="heroStage">
@@ -69,7 +70,7 @@
                   <circle cx="30" cy="18" r="2.6" fill="#2be8b0" />
                 </svg>
                 <div class="boot-word">KORDA</div>
-                <div class="boot-sub">POCKET MP3 · HI-FI</div>
+                <div class="boot-sub">STUDIO HI-FI · PC &amp; MOBILE</div>
                 <div class="boot-bar"><i></i></div>
               </div>
               <div class="oled-top" id="heroOledTop" title="Clic para repetir intro KORDA">
@@ -97,8 +98,8 @@
                 <div class="wheel-center"><i></i></div>
               </div>
               <div class="bay-pills" aria-hidden="true">
-                <span>CINTA VU (T)</span>
-                <span class="zero-tag">0-LOGIN</span>
+                <span>REMIX LAB (R)</span>
+                <span class="led-pair"><i></i>PWR <i class="alt"></i>AUD</span>
                 <span>TU RADAR</span>
               </div>
             </div>
@@ -108,7 +109,7 @@
         <div class="hero-actions">
           <a
             class="btn btn-primary"
-            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest"
+            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest/download/Korda-Windows-x64.zip"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -116,29 +117,105 @@
           </a>
           <a
             class="btn btn-android"
-            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest"
+            href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest/download/Korda-Android.apk"
             target="_blank"
             rel="noopener noreferrer"
           >
             Descargar APK (Android)
           </a>
+          <a class="btn btn-ghost" href="#galeria">
+            Ver capturas reales ↓
+          </a>
           <button class="btn btn-demo" id="heroAudioBtn" type="button">
             &#9654; Probar Synth Demo
           </button>
-          <a class="btn btn-cafecito" href="https://cafecito.app/fabriciococconi" target="_blank" rel="noopener noreferrer">
-            Invitar un Cafecito
-          </a>
+        </div>
+      </section>
+
+      <!-- REAL APP SCREENSHOTS GALLERY -->
+      <section class="gallery reveal" id="galeria">
+        <div class="section-head">
+          <p class="eyebrow">Capturas reales · v1.5.1</p>
+          <h2>Así se ve KORDA en funcionamiento</h2>
+          <p class="sub">
+            Imágenes tomadas directamente de la aplicación real. Haz clic en cualquier captura para ampliarla en pantalla completa.
+          </p>
+        </div>
+
+        <div class="gallery-tabs" id="galleryTabs" role="tablist" aria-label="Pantallas de Korda">
+          <button class="gtab active" type="button" role="tab" aria-selected="true" data-shot="0">Inicio Visual</button>
+          <button class="gtab" type="button" role="tab" aria-selected="false" data-shot="1">Now Playing</button>
+          <button class="gtab" type="button" role="tab" aria-selected="false" data-shot="2">Remix Lab</button>
+          <button class="gtab" type="button" role="tab" aria-selected="false" data-shot="3">Móvil Amplia</button>
+          <button class="gtab" type="button" role="tab" aria-selected="false" data-shot="4">PC Split Estudio</button>
+          <button class="gtab" type="button" role="tab" aria-selected="false" data-shot="5">Vinilo 33 RPM</button>
+        </div>
+
+        <div class="gallery-stage">
+          <div class="shot-frame portrait" id="galleryFrame" title="Clic para ampliar captura">
+            <img
+              id="galleryImg"
+              src="./assets/screenshots/home-handheld.png"
+              alt="Pantalla de inicio visual de Korda v1.5.1"
+            />
+            <span class="shot-zoom-hint">Clic para ampliar ⤢</span>
+          </div>
+
+          <div class="gallery-info">
+            <span class="f-tag" id="galleryTag">Home Studio Fusion</span>
+            <h3 id="galleryTitle">Inicio visual con hero dinámico</h3>
+            <p id="galleryDesc">
+              Tarjeta Hero de reproducción activa (o portadas en abanico 3D cuando está en espera), grilla de descubrimiento, decks analógicos y mini-reproductor flotante tintado según la carátula.
+            </p>
+            <div class="shot-badges" id="galleryBadges">
+              <span>Color dinámico</span>
+              <span>Rueda 120 FPS</span>
+              <span>0-Login</span>
+            </div>
+            <div class="gallery-nav">
+              <button class="gnav-btn" type="button" id="galleryPrev" aria-label="Captura anterior">← Anterior</button>
+              <span class="gnav-count" id="galleryCount">1 / 6</span>
+              <button class="gnav-btn" type="button" id="galleryNext" aria-label="Captura siguiente">Siguiente →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="gallery-thumbs" id="galleryThumbs" aria-label="Miniaturas de capturas">
+          <button class="gthumb active" type="button" data-shot="0">
+            <img src="./assets/screenshots/home-handheld.png" alt="Inicio" loading="eager" />
+            <span>Inicio</span>
+          </button>
+          <button class="gthumb" type="button" data-shot="1">
+            <img src="./assets/screenshots/now-playing.png" alt="Now Playing" loading="eager" />
+            <span>Now Playing</span>
+          </button>
+          <button class="gthumb" type="button" data-shot="2">
+            <img src="./assets/screenshots/remix-lab.png" alt="Remix Lab" loading="eager" />
+            <span>Remix Lab</span>
+          </button>
+          <button class="gthumb" type="button" data-shot="3">
+            <img src="./assets/screenshots/mobile-amplia.png" alt="Móvil Amplia" loading="eager" />
+            <span>Móvil Amplia</span>
+          </button>
+          <button class="gthumb landscape-thumb" type="button" data-shot="4">
+            <img src="./assets/screenshots/desktop-split.png" alt="PC Split Estudio" loading="eager" />
+            <span>PC Split</span>
+          </button>
+          <button class="gthumb" type="button" data-shot="5">
+            <img src="./assets/screenshots/vinyl-deck.png" alt="Vinilo 33 RPM" loading="eager" />
+            <span>Vinilo</span>
+          </button>
         </div>
       </section>
 
       <!-- MANIFESTO -->
       <section class="statement reveal" id="statement">
         <h2>
-          Un reproductor MP3 de bolsillo,<br />
-          <span>reinventado desde cero.</span>
+          Hardware clásico de bolsillo,<br />
+          <span>potencia de estudio moderno.</span>
         </h2>
         <p>
-          Sin interfaces sobrecargadas ni suscripciones mensuales. Gira la rueda circular de LEDs, pasa a la pletina CrO₂ con vúmetros en tiempo real y arma Tu Radar musical directo en tu PC.
+          Sin interfaces sobrecargadas ni suscripciones. Gira la rueda circular de 120 FPS, transforma cualquier canción con <strong>Remix &amp; Slowed Lab</strong>, salta intros con SponsorBlock y llévalo fluido tanto en PC como en tu celular.
         </p>
       </section>
 
@@ -152,27 +229,29 @@
                 <div class="oled-top">
                   <span class="oled-dot"></span>
                   <span class="oled-title" id="tourScreenTitle">KORDA MP3</span>
-                  <span class="oled-badge">24-BIT</span>
+                  <span class="oled-badge">v1.5.1</span>
                 </div>
 
                 <!-- Mode A: Menu -->
                 <div class="tour-mode active" id="tourModeMenu">
-                  <div class="tm-row active"><span>Estudio Cassette &amp; VU</span><span>&#8250;</span></div>
+                  <div class="tm-row active"><span>Remix &amp; Slowed Lab</span><span>&#8250;</span></div>
+                  <div class="tm-row"><span>Tocadiscos Vinilo</span><span>&#8250;</span></div>
                   <div class="tm-row"><span>Tu Sintonía (Radar)</span><span>&#8250;</span></div>
                   <div class="tm-row"><span>Carátulas 3D</span><span>&#8250;</span></div>
-                  <div class="tm-row"><span>Buscar Música (0 Login)</span><span>&#8250;</span></div>
                   <div class="tm-row"><span>Acabados &amp; Chasis</span><span>&#8250;</span></div>
                 </div>
 
-                <!-- Mode B: Cassette preview on scroll -->
-                <div class="tour-mode" id="tourModeTape">
-                  <div class="mini-vu-pair">
-                    <div class="mvp"><span>L</span><div class="mvp-needle"></div></div>
-                    <div class="mvp"><span>R</span><div class="mvp-needle r"></div></div>
+                <!-- Mode B: Remix Lab preview on scroll -->
+                <div class="tour-mode" id="tourModeRemix">
+                  <div class="mini-remix-stage">
+                    <div class="mini-orb"></div>
+                    <div class="mini-wave"></div>
+                    <span class="mini-remix-pill">0.84× · Slowed + Reverb</span>
                   </div>
-                  <div class="mini-cassette">
-                    <div class="mc-lbl">KORDA CrO₂ 90 · EN VIVO</div>
-                    <div class="mc-reels"><i class="spin"></i><span></span><i class="spin"></i></div>
+                  <div class="mini-remix-sliders">
+                    <div class="mrs-row"><span>Pitch vivo</span><div class="mrs-bar"><i style="width:42%"></i></div></div>
+                    <div class="mrs-row"><span>Reverb</span><div class="mrs-bar"><i style="width:62%"></i></div></div>
+                    <div class="mrs-row"><span>Bucle A–B</span><div class="mrs-bar loop"><i style="left:24%;width:40%"></i></div></div>
                   </div>
                 </div>
               </div>
@@ -187,8 +266,8 @@
                   <div class="wheel-center"><i></i></div>
                 </div>
                 <div class="bay-pills">
-                  <span>CINTA VU (T)</span>
-                  <span class="zero-tag">0-LOGIN</span>
+                  <span>REMIX LAB (R)</span>
+                  <span class="led-pair"><i></i>PWR <i class="alt"></i>AUD</span>
                   <span>TU RADAR</span>
                 </div>
               </div>
@@ -205,21 +284,21 @@
 
             <div class="tour-callouts">
               <div class="callout callout-a" id="calloutA">
-                <span class="callout-tag">01 · OLED + 3D</span>
-                <h3>Pantalla OLED Integrada</h3>
-                <p>Carátulas 3D fluidas, letras karaoke sincronizadas con LRCLIB y listas rápidas con píldora luminosa.</p>
+                <span class="callout-tag">01 · Color Dinámico</span>
+                <h3>Pantalla Studio Fusion</h3>
+                <p>Palette extraída de cada carátula, Waveform Scrubber interactivo y letras karaoke con cápsula translúcida.</p>
               </div>
 
               <div class="callout callout-b" id="calloutB">
-                <span class="callout-tag">02 · 24 Micro-LEDs</span>
+                <span class="callout-tag">02 · 120 FPS · 24 LEDs</span>
                 <h3>Rueda Circular 360°</h3>
-                <p>Gira con el mouse o dedo con clics sintetizados cada 16°. Ajusta volumen en Cassette y bobina con el centro.</p>
+                <p>Seguimiento directo sin reflow ni delay (paso de 12.5°), aceleración en listas largas y vibración háptica en Android.</p>
               </div>
 
               <div class="callout callout-c" id="calloutC">
-                <span class="callout-tag">03 · Atajo T</span>
-                <h3>Estudio Cassette &amp; VU</h3>
-                <p>Pletina Chrome Type-II con carretes sincronizados y dos agujas balísticas estéreo L/R en tiempo real.</p>
+                <span class="callout-tag">03 · Atajo R</span>
+                <h3>Remix &amp; Slowed Lab</h3>
+                <p>Velocidad, Pitch vivo, Reverb espacial, filtro Lo-Fi y Bucle A–B en tiempo real controlables desde la rueda.</p>
               </div>
             </div>
 
@@ -238,7 +317,7 @@
           <p class="eyebrow">Hardware Anodizado</p>
           <h2>7 acabados para tu MP3. Pruébalos y gira la rueda ahora.</h2>
           <p class="sub">
-            Arriba de los botones puedes girar la rueda en círculo con el ratón (o usar la ruedita del mouse) para moverte por el menú en vivo.
+            Gira la rueda en círculo con el mouse o dedo (o usa la ruedita) para navegar el menú en vivo.
           </p>
         </div>
 
@@ -264,8 +343,8 @@
                   <div class="wheel-center" data-btn="CENTER" title="Seleccionar"><i></i></div>
                 </div>
                 <div class="bay-pills">
-                  <span>CINTA VU (T)</span>
-                  <span class="zero-tag">0-LOGIN</span>
+                  <span>REMIX LAB (R)</span>
+                  <span class="led-pair"><i></i>PWR <i class="alt"></i>AUD</span>
                   <span>TU RADAR</span>
                 </div>
               </div>
@@ -298,48 +377,78 @@
               </button>
             </div>
             <p class="chips-note">
-              Además puedes activar el modo <strong>Brillo metálico reactivo</strong>, cambiar a vista horizontal Split (<code>1020×680</code>) o colapsar todo al widget <strong>Mini-Deck</strong> (<code>Ctrl+M</code>).
+              Además puedes activar el <strong>color dinámico de carátula</strong>, el brillo metálico reactivo, pasar al modo horizontal Split (<code>1080×690</code> con <strong>Panel Estudio</strong>), ocultar la rueda en móvil (<strong>Modo Amplia</strong>) o colapsar al widget <strong>Mini-Deck</strong> (<code>Ctrl+M</code>).
             </p>
           </div>
         </div>
       </section>
 
-      <!-- ANIMATED FEATURES -->
+      <!-- REAL-SCREENSHOT FEATURES -->
       <section class="features" id="features">
         <article class="feature reveal">
           <div class="f-text">
-            <span class="f-tag">Exclusivo de KORDA</span>
-            <h3>Estudio Cassette &amp; Vúmetros Balísticos</h3>
+            <span class="f-tag">Exclusivo de KORDA · Atajo R</span>
+            <h3>Remix &amp; Slowed Lab + Bucle A–B</h3>
             <p>
-              Presiona <code>T</code> o toca <strong>CINTA VU</strong> debajo de la rueda. Primero controla el volumen girando la rueda; pulsa el centro para rebobinar (<code>&#9664;&#9664;</code>) o acelerar (<code>&#9654;&#9654;</code>) los carretes de cinta mientras dos agujas L/R miden el estéreo real.
+              Pulsa <code>R</code> o toca <strong>REMIX LAB</strong> debajo de la rueda. Cambia <strong>Velocidad</strong> (<code>0.50×–1.75×</code>), activa <strong>Pitch vivo</strong> para verdaderos <em>Slowed + Reverb</em> o <em>Nightcore</em>, mezcla <strong>Reverb espacial</strong> y <strong>filtro Lo-Fi</strong>, y marca un <strong>Bucle A–B</strong> para repetir cualquier estribillo o solo.
             </p>
           </div>
           <div class="f-media">
-            <div class="cassette-demo">
-              <div class="vu-row">
-                <div class="vu-card">
-                  <span class="vu-lbl">VU · L</span>
-                  <div class="vu-arc"></div>
-                  <div class="vu-needle" id="vuL"></div>
-                  <span class="vu-led"></span>
-                </div>
-                <div class="vu-card">
-                  <span class="vu-lbl">VU · R</span>
-                  <div class="vu-arc"></div>
-                  <div class="vu-needle" id="vuR"></div>
-                  <span class="vu-led"></span>
-                </div>
+            <div class="real-shot-wrap portrait-shot" data-open-shot="2">
+              <img src="./assets/screenshots/remix-lab.png" alt="Remix & Slowed Lab real de Korda v1.5.1" loading="lazy" />
+            </div>
+          </div>
+        </article>
+
+        <article class="feature flip reveal">
+          <div class="f-text">
+            <span class="f-tag">Adaptativo PC &amp; Celular</span>
+            <h3>Split Estudio en PC y Modo Amplia en móvil</h3>
+            <p>
+              En Windows, el modo horizontal <strong>SPLIT</strong> suma un panel lateral con <strong>Cola Multi-Lista</strong>, <strong>Letras en vivo</strong> y <strong>Espectro RTA de 24 bandas</strong>. En celular, toca <strong>Amplia</strong> para plegar la rueda y navegar con barra inferior Liquid Glass y gestos táctiles fluidos.
+            </p>
+          </div>
+          <div class="f-media">
+            <div class="dual-showcase">
+              <img
+                class="dual-desktop"
+                src="./assets/screenshots/desktop-split.png"
+                alt="Vista PC Split con Panel Estudio Espectro RTA"
+                loading="lazy"
+                data-open-shot="4"
+              />
+              <img
+                class="dual-mobile"
+                src="./assets/screenshots/mobile-amplia.png"
+                alt="Vista móvil Amplia con rueda plegada y barra inferior"
+                loading="lazy"
+                data-open-shot="3"
+              />
+            </div>
+          </div>
+        </article>
+
+        <article class="feature reveal">
+          <div class="f-text">
+            <span class="f-tag">100% Gratis · Sin Iniciar Sesión</span>
+            <h3>Tu Sintonía local + SponsorBlock automático</h3>
+            <p>
+              Sin formularios ni suscripciones: todo tu radar musical vive en tu PC o teléfono. Además, <strong>SponsorBlock</strong> detecta y salta automáticamente intros, outros y tramos no musicales en YouTube Music, marcándolos en ámbar sobre la onda.
+            </p>
+          </div>
+          <div class="f-media">
+            <div class="dna-card">
+              <div class="dna-head">
+                <span>TU SINTONÍA + SPONSORBLOCK</span>
+                <span class="dna-pill">0 CUENTAS ✓</span>
               </div>
-              <div class="tape-shell">
-                <div class="tape-label">
-                  <span>TRUENO · CUANDO EL BAJO SUENA</span>
-                  <span class="tape-cr">CrO₂ 90</span>
-                </div>
-                <div class="tape-window">
-                  <div class="spool"><span class="hub spin"></span></div>
-                  <div class="tape-bar"><span></span></div>
-                  <div class="spool"><span class="hub spin"></span></div>
-                </div>
+              <div class="dna-row"><span>Trueno</span><div class="dna-track"><i style="width:95%"></i></div><span>95%</span></div>
+              <div class="dna-row"><span>Duki</span><div class="dna-track"><i style="width:88%"></i></div><span>88%</span></div>
+              <div class="dna-row"><span>Milo j</span><div class="dna-track"><i style="width:82%"></i></div><span>82%</span></div>
+              <div class="dna-row"><span>YSY A</span><div class="dna-track"><i style="width:76%"></i></div><span>76%</span></div>
+              <div class="sponsor-preview">
+                <span class="sp-dot"></span>
+                <span>SponsorBlock activo · Intros y tramos no musicales omitidos</span>
               </div>
             </div>
           </div>
@@ -347,33 +456,10 @@
 
         <article class="feature flip reveal">
           <div class="f-text">
-            <span class="f-tag">100% Gratis · Sin Iniciar Sesión</span>
-            <h3>Tu Sintonía: radar musical en tu PC</h3>
+            <span class="f-tag">Letras &amp; Mini-Deck</span>
+            <h3>Tarjetas PNG compartibles y control flotante</h3>
             <p>
-              Sin formularios, sin cuentas bloqueadas ni planes pagos. Busca cualquier artista, dale Me gusta o síguelo: todo queda guardado localmente en tu Windows para recomendarte música nueva y lanzar tu <strong>Mix Radar Infinito</strong>.
-            </p>
-          </div>
-          <div class="f-media">
-            <div class="dna-card">
-              <div class="dna-head">
-                <span>TU SINTONÍA LOCAL</span>
-                <span class="dna-pill">0 CUENTAS ✓</span>
-              </div>
-              <div class="dna-row"><span>Trueno</span><div class="dna-track"><i style="width:95%"></i></div><span>95%</span></div>
-              <div class="dna-row"><span>Duki</span><div class="dna-track"><i style="width:88%"></i></div><span>88%</span></div>
-              <div class="dna-row"><span>Milo j</span><div class="dna-track"><i style="width:82%"></i></div><span>82%</span></div>
-              <div class="dna-row"><span>YSY A</span><div class="dna-track"><i style="width:76%"></i></div><span>76%</span></div>
-              <div class="dna-foot">Persistente en %APPDATA%\korda-player\korda-state.json</div>
-            </div>
-          </div>
-        </article>
-
-        <article class="feature reveal">
-          <div class="f-text">
-            <span class="f-tag">Escritorio &amp; Actualizaciones</span>
-            <h3>Mini-Deck flotante y Releases automáticos</h3>
-            <p>
-              Pulsa <code>Ctrl+M</code> para transformar el MP3 en una barra flotante de <code>420×132</code> siempre encima de tus ventanas. Cada vez que publiques mejoras en GitHub, KORDA avisará a todos tus usuarios al abrirse.
+              Ajusta el desfase de letras (<code>±0.1s</code>) por canción si viene corrida, selecciona hasta 4 versos y exporta una <strong>tarjeta PNG 1080×1350</strong> lista para compartir. En PC, pulsa <code>Ctrl+M</code> para usar el widget flotante siempre visible.
             </p>
           </div>
           <div class="f-media">
@@ -382,20 +468,62 @@
                 <div class="mini-art">K</div>
                 <div class="mini-info">
                   <strong>KORDA Mini-Deck</strong>
-                  <span>420 × 132 px · Siempre visible</span>
+                  <span>420 × 132 px · Siempre visible (Ctrl+M)</span>
                   <div class="mini-eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                 </div>
                 <div class="mini-play">&#9654;</div>
               </div>
-              <div class="glitter-panel glitter" data-glitter>
-                <span class="g-text">BRILLO METÁLICO</span>
-                <span class="g-flakes-a" aria-hidden="true">BRILLO METÁLICO</span>
-                <span class="g-flakes-b" aria-hidden="true">BRILLO METÁLICO</span>
-                <span class="g-sheen" aria-hidden="true">BRILLO METÁLICO</span>
+              <div class="lyric-card-mock">
+                <span class="lcm-tag">TARJETA PNG · 1080 × 1350</span>
+                <p>“Cuando la música respira con la portada, cada tema se siente único.”</p>
+                <div class="lcm-foot">
+                  <span>01 · Midnight Jade Chord</span>
+                  <strong>KORDA</strong>
+                </div>
               </div>
             </div>
           </div>
         </article>
+      </section>
+
+      <!-- BENTO GRID: NOVEDADES v1.5 -->
+      <section class="bento reveal" id="novedades">
+        <div class="section-head">
+          <p class="eyebrow">Novedades v1.5.1</p>
+          <h2>Todo lo nuevo en un vistazo</h2>
+        </div>
+        <div class="bento-grid">
+          <article class="bento-card">
+            <span class="bc-tag">Visual</span>
+            <h3>Color dinámico real</h3>
+            <p>Extrae los tonos dominantes de cada carátula y tiñe acentos, halo, LEDs y mini-reproductor automáticamente.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bc-tag">Audio</span>
+            <h3>SponsorBlock automático</h3>
+            <p>Salta intros habladas, outros y silencios de videoclip en YouTube Music y los marca sobre el waveform.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bc-tag">Letras</span>
+            <h3>Desfase ±0.1s y PNG</h3>
+            <p>Corrige letras desfasadas por canción y genera tarjetas PNG 1080×1350 con estilos Glass, Editorial y Vinilo.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bc-tag">Cola</span>
+            <h3>Multi-Cola persistente</h3>
+            <p>Crea, alterna y guarda múltiples colas con nombre (<em>Principal</em>, <em>Gym</em>, <em>Estudio</em>) sin perder tu posición.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bc-tag">Rendimiento</span>
+            <h3>Rueda 120 FPS + Amplia</h3>
+            <p>LEDs en ref directa sin reflow, scroll instantáneo en Android y botón para plegar la rueda en pantallas móviles.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bc-tag">Portabilidad</span>
+            <h3>Offline &amp; Backup JSON</h3>
+            <p>Descarga temas para escuchar sin internet y exporta o importa likes, playlists y estadísticas entre PC y celular.</p>
+          </article>
+        </div>
       </section>
 
       <!-- SPECS -->
@@ -405,13 +533,13 @@
           <h2>Código limpio bajo licencia MIT</h2>
         </div>
         <div class="spec-table">
-          <div><span>Plataformas</span><strong>Windows PC (.exe) · Android 8+ (.apk)</strong></div>
-          <div><span>Motor Audio</span><strong>Web Audio API + Limitador Dinámico</strong></div>
-          <div><span>Ecualizador</span><strong>5 Bandas + Pre-Gain + Espacial 3D/8D</strong></div>
-          <div><span>Rueda Táctil</span><strong>Circular 360° · 24 LEDs · Clics y Háptica</strong></div>
-          <div><span>Streaming Gratis</span><strong>Catálogo directo sin cuentas + Radio 24/7</strong></div>
-          <div><span>Biblioteca Local</span><strong>Carpetas PC · Selector Audio Android</strong></div>
-          <div><span>Letras</span><strong>Sincronizadas LRCLIB + LRC embebido</strong></div>
+          <div><span>Versión actual</span><strong>v1.5.1 · Windows (.exe/.zip) &amp; Android 8+ (.apk)</strong></div>
+          <div><span>Motor Audio</span><strong>Web Audio API + Limitador + DSP Remix</strong></div>
+          <div><span>Ecualizador &amp; Lab</span><strong>5 Bandas + Slowed/Pitch + Reverb + Lo-Fi + A–B</strong></div>
+          <div><span>Rueda Táctil</span><strong>Circular 360° · 120 FPS · 24 LEDs · Háptica</strong></div>
+          <div><span>Streaming Gratis</span><strong>YouTube Music 0-Login + SponsorBlock + Radio 24/7</strong></div>
+          <div><span>Biblioteca &amp; Offline</span><strong>Carpetas PC · Selector Android · Descarga offline</strong></div>
+          <div><span>Letras</span><strong>LRCLIB + desfase ±0.1s + Tarjetas PNG 1080×1350</strong></div>
           <div><span>Actualizaciones</span><strong>Automáticas vía GitHub Releases (.zip / .apk)</strong></div>
           <div><span>Licencia</span><strong>Open Source · MIT License</strong></div>
         </div>
@@ -427,10 +555,10 @@
             Desarrollo software abierto y gratuito para PC y móvil mientras avanzo en mi carrera. Si KORDA te gusta y quieres apoyar el proyecto o consultar por desarrollos a medida, puedes escribirme a <strong>fabriciococconidev@gmail.com</strong> o invitarme un cafecito.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest" target="_blank" rel="noopener noreferrer">
+            <a class="btn btn-primary" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest/download/Korda-Windows-x64.zip" target="_blank" rel="noopener noreferrer">
               Descargar Windows (.zip)
             </a>
-            <a class="btn btn-android" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest" target="_blank" rel="noopener noreferrer">
+            <a class="btn btn-android" href="https://github.com/Fabricio-Cocconi/korda-music-player/releases/latest/download/Korda-Android.apk" target="_blank" rel="noopener noreferrer">
               Descargar APK (Android)
             </a>
             <a class="btn btn-cafecito" href="https://cafecito.app/fabriciococconi" target="_blank" rel="noopener noreferrer">
@@ -447,8 +575,17 @@
       </section>
     </main>
 
+    <!-- LIGHTBOX MODAL -->
+    <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Vista ampliada de captura">
+      <button class="lb-close" type="button" id="lbClose" aria-label="Cerrar vista ampliada">✕</button>
+      <button class="lb-nav lb-prev" type="button" id="lbPrev" aria-label="Captura anterior">←</button>
+      <button class="lb-nav lb-next" type="button" id="lbNext" aria-label="Captura siguiente">→</button>
+      <img id="lbImg" src="./assets/screenshots/home-handheld.png" alt="Captura ampliada de KORDA" />
+      <p id="lbCaption"></p>
+    </div>
+
     <footer class="footer">
-      <div><strong>KORDA</strong> · Reproductor MP3 Clásico para Windows y Android · © 2026 Fabricio Cocconi · fabriciococconidev@gmail.com</div>
+      <div><strong>KORDA v1.5.1</strong> · Reproductor Studio Fusion para Windows y Android · © 2026 Fabricio Cocconi · fabriciococconidev@gmail.com</div>
       <div>Publicado bajo Licencia MIT · Tipografías bajo SIL Open Font License 1.1</div>
     </footer>
 
